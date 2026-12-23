@@ -22,6 +22,7 @@
     minUpBeta: 0.8,
     boardFilter: "ALL",
     onlyBottomVol: false,
+    onlyUnfilledGap: false,
     searchQuery: "",
     selectedCode: null,
     nextRunEpochMs: null,
@@ -426,6 +427,7 @@
     const q = state.searchQuery.trim().toLowerCase();
     return list.filter((item) => {
       if (state.onlyBottomVol && !item.is_bottom_volume) return false;
+      if (state.onlyUnfilledGap && !item.has_unfilled_gap) return false;
       const alphaMetric =
         state.activeRegime === "CHOP" ? item.cum10_residual_pct : item.residual_alpha_pct;
       if (alphaMetric < state.minAlpha) return false;
@@ -470,6 +472,13 @@
         adv20_yi: found?.adv20_yi || 0,
         is_bottom_volume: Boolean(found?.is_bottom_volume),
         bottom_vol_note: found?.bottom_vol_note || null,
+        has_unfilled_gap: Boolean(found?.has_unfilled_gap),
+        has_today_gap: Boolean(found?.has_today_gap),
+        gap_count_20d: found?.gap_count_20d || 0,
+        gap_badge_label: found?.gap_badge_label || null,
+        gap_note: found?.gap_note || null,
+        unfilled_gaps_20d: found?.unfilled_gaps_20d || [],
+        kline_25d: found?.kline_25d || [],
         score: found?.score || 0,
         sparkline_10d: found?.sparkline_10d || [],
       };
@@ -519,9 +528,13 @@
     kpiMkt.textContent = fmtPct(mktRet);
     kpiMkt.className = `kpi-val tabular ${colorClass(mktRet)}`;
 
-    const totalBvolInRegime = ((regObj && regObj.leaders) || []).filter((x) => x.is_bottom_volume).length;
+    const allRegimeLeaders = (regObj && regObj.leaders) || [];
+    const totalBvolInRegime = allRegimeLeaders.filter((x) => x.is_bottom_volume).length;
+    const totalGapInRegime = allRegimeLeaders.filter((x) => x.has_unfilled_gap).length;
     const bvolBadge = el("bvol-count-badge");
     if (bvolBadge) bvolBadge.textContent = String(totalBvolInRegime);
+    const gapBadge = el("gap-count-badge");
+    if (gapBadge) gapBadge.textContent = String(totalGapInRegime);
 
     const filteredLeaders = getFilteredLeaders(regObj);
     const traps = regObj.rejected_traps || [];
@@ -605,7 +618,7 @@
       const emptyMsg =
         state.viewMode === "watchlist"
           ? "跨端自选池为空：点击任意股票左侧「☆」即可在手机浏览器与电脑网页间实时同步跟踪。"
-          : "当前过滤阈值下暂无匹配标的，可适当调低上方滑块或取消「只看底部放量」。";
+          : "当前过滤阈值下暂无匹配标的，可适当调低上方滑块或取消快捷过滤勾选项。";
       el("quant-table-body").innerHTML = `
         <tr><td colspan="8" style="text-align:center; padding:26px; color:var(--ink-tertiary);">${emptyMsg}</td></tr>`;
       return;
@@ -629,6 +642,9 @@
         const bvolStampHtml = r.is_bottom_volume
           ? `<span class="bottom-vol-stamp" title="${r.bottom_vol_note || "低位底座显著放量主动上攻"}">底部放量</span>`
           : "";
+        const gapStampHtml = r.has_unfilled_gap
+          ? `<span class="gap-alert-stamp ${r.has_today_gap ? "is-today" : ""}" title="${r.gap_note || "存在未回补跳空上涨缺口"}">▲${r.gap_badge_label || "未补缺口"}</span>`
+          : "";
         const resClass = r.residual_alpha_pct >= 0 ? "pos" : "neg";
         const starred = isStarred(r.thscode);
         return `
@@ -640,6 +656,7 @@
                   <div style="display:flex; align-items:center; flex-wrap:wrap; gap:2px;">
                     <span class="stock-cell-name">${r.name}</span>
                     ${bvolStampHtml}
+                    ${gapStampHtml}
                   </div>
                   <div class="stock-cell-meta tabular">${r.thscode} · ${r.board_group}</div>
                 </div>
@@ -743,8 +760,14 @@
         const bvolMobileStamp = r.is_bottom_volume
           ? `<span class="bottom-vol-stamp mobile">底部放量</span>`
           : "";
+        const gapMobileStamp = r.has_unfilled_gap
+          ? `<span class="gap-alert-stamp mobile ${r.has_today_gap ? "is-today" : ""}">▲${r.gap_badge_label || "未补缺口"}</span>`
+          : "";
         const bvolSubNote = r.is_bottom_volume && r.bottom_vol_note
           ? `<div class="m-bvol-subnote tabular">重点提醒 · ${r.bottom_vol_note}</div>`
+          : "";
+        const gapSubNote = r.has_unfilled_gap && r.gap_note
+          ? `<div class="m-gap-subnote tabular">跳空缺口提醒 · ${r.gap_note}</div>`
           : "";
         return `
           <div class="m-stock-card ${bvolCardClass}" data-mcard="${r.thscode}">
@@ -755,6 +778,7 @@
                   <div style="display:flex; align-items:center; flex-wrap:wrap; gap:2px;">
                     <span class="stock-cell-name" style="font-size:15px;">${r.name}</span>
                     ${bvolMobileStamp}
+                    ${gapMobileStamp}
                   </div>
                   <div class="stock-cell-meta tabular">${r.thscode} · ${r.board_group}</div>
                 </div>
@@ -770,6 +794,7 @@
               <span style="font-weight:700; color:var(--navy-accent);">得分 ${r.score.toFixed(1)}</span>
             </div>
             ${bvolSubNote}
+            ${gapSubNote}
           </div>
         `;
       })
@@ -916,8 +941,149 @@
       `;
     };
 
-    let sparkHtml = "";
-    if (Array.isArray(item.sparkline_10d) && item.sparkline_10d.length > 2) {
+    let klineHtml = "";
+    const bars = Array.isArray(item.kline_25d) ? item.kline_25d : [];
+    const gaps = Array.isArray(item.unfilled_gaps_20d) ? item.unfilled_gaps_20d : [];
+    if (bars.length >= 3) {
+      const W = 360;
+      const H = 164;
+      const pad = { l: 8, r: 48, t: 14, b: 20 };
+      const pw = W - pad.l - pad.r;
+      const ph = H - pad.t - pad.b;
+
+      const lowVals = [...bars.map((b) => Number(b.l)), ...gaps.map((g) => Number(g.gap_bottom))];
+      const highVals = [...bars.map((b) => Number(b.h)), ...gaps.map((g) => Number(g.gap_top))];
+      const rawMin = Math.min(...lowVals);
+      const rawMax = Math.max(...highVals);
+      const span = Math.max(0.05, rawMax - rawMin);
+      const pMin = rawMin - span * 0.08;
+      const pMax = rawMax + span * 0.1;
+
+      const yOf = (p) => pad.t + (1 - (p - pMin) / (pMax - pMin)) * ph;
+      const stepX = pw / bars.length;
+      const xCenter = (idx) => pad.l + (idx + 0.5) * stepX;
+      const candleW = Math.max(3.8, Math.min(9.2, stepX * 0.62));
+
+      const gridSvg = [rawMax, (rawMax + rawMin) / 2, rawMin]
+        .map((pv) => {
+          const gy = yOf(pv).toFixed(1);
+          return (
+            `<line x1="${pad.l}" y1="${gy}" x2="${pad.l + pw}" y2="${gy}" stroke="hsl(216,16%,91%)" stroke-width="1" />` +
+            `<text x="${pad.l + pw + 4}" y="${(Number(gy) + 3.5).toFixed(1)}" fill="hsl(216,12%,48%)" font-size="9.5" font-family="monospace">${pv.toFixed(2)}</text>`
+          );
+        })
+        .join("");
+
+      const dateIdxs = Array.from(
+        new Set([0, Math.floor(bars.length / 3), Math.floor((bars.length * 2) / 3), bars.length - 1])
+      );
+      const xAxisSvg = dateIdxs
+        .map((di) => {
+          const anchor = di === 0 ? "start" : di === bars.length - 1 ? "end" : "middle";
+          const dx = di === 0 ? pad.l + 2 : di === bars.length - 1 ? pad.l + pw - 2 : xCenter(di);
+          return `<text x="${dx.toFixed(1)}" y="${H - 4}" text-anchor="${anchor}" fill="hsl(216,12%,50%)" font-size="9.5" font-family="monospace">${bars[di].d}</text>`;
+        })
+        .join("");
+
+      const gapBandsSvg = gaps
+        .map((g) => {
+          const idx = Math.min(bars.length - 1, Math.max(1, Number(g.bar_idx)));
+          const xStart = xCenter(idx - 1);
+          const xEnd = pad.l + pw;
+          const yTop = yOf(Number(g.gap_top));
+          const yBot = yOf(Number(g.gap_bottom));
+          const bandH = Math.max(3.8, Math.abs(yBot - yTop));
+          const bandTop = Math.min(yTop, yBot - bandH);
+          const strokeCol = g.is_today ? "#dc2626" : "#d97706";
+          const fillCol = g.is_today ? "rgba(220, 38, 38, 0.19)" : "rgba(234, 88, 12, 0.16)";
+          const ax = xCenter(idx);
+          const ay = Math.min(pad.t + ph - 3, yBot + 7);
+          return (
+            `<rect x="${xStart.toFixed(1)}" y="${bandTop.toFixed(1)}" width="${(xEnd - xStart).toFixed(1)}" height="${bandH.toFixed(1)}" fill="${fillCol}" />` +
+            `<line x1="${xStart.toFixed(1)}" y1="${yTop.toFixed(1)}" x2="${xEnd.toFixed(1)}" y2="${yTop.toFixed(1)}" stroke="${strokeCol}" stroke-width="1.15" stroke-dasharray="3.5,2" />` +
+            `<line x1="${xStart.toFixed(1)}" y1="${yBot.toFixed(1)}" x2="${xEnd.toFixed(1)}" y2="${yBot.toFixed(1)}" stroke="${strokeCol}" stroke-width="1.15" stroke-dasharray="3.5,2" />` +
+            `<polygon points="${ax.toFixed(1)},${(yBot + 1.5).toFixed(1)} ${(ax - 3.6).toFixed(1)},${ay.toFixed(1)} ${(ax + 3.6).toFixed(1)},${ay.toFixed(1)}" fill="${strokeCol}" />`
+          );
+        })
+        .join("");
+
+      const candlesSvg = bars
+        .map((b, i) => {
+          const isUp = Number(b.c) >= Number(b.o);
+          const col = isUp ? "#d92d20" : "#16794f";
+          const cx = xCenter(i);
+          const yh = yOf(Number(b.h));
+          const yl = yOf(Number(b.l));
+          const yo = yOf(Number(b.o));
+          const yc = yOf(Number(b.c));
+          const bTop = Math.min(yo, yc);
+          const bH = Math.max(1.6, Math.abs(yc - yo));
+          const bodyFill = isUp && bH > 2.4 ? "#fff6f5" : col;
+          return (
+            `<line x1="${cx.toFixed(1)}" y1="${yh.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${yl.toFixed(1)}" stroke="${col}" stroke-width="1.15" />` +
+            `<rect x="${(cx - candleW / 2).toFixed(1)}" y="${bTop.toFixed(1)}" width="${candleW.toFixed(1)}" height="${bH.toFixed(1)}" fill="${bodyFill}" stroke="${col}" stroke-width="1.1" rx="0.5" />`
+          );
+        })
+        .join("");
+
+      // Render high-contrast callout pill(s) inside K-line chart for unfilled upward gaps
+      const placedYs = [];
+      const gapLabelsSvg = [...gaps]
+        .reverse()
+        .slice(0, 2)
+        .map((g) => {
+          const idx = Math.min(bars.length - 1, Math.max(1, Number(g.bar_idx)));
+          const xStart = xCenter(idx - 1);
+          const yMid = (yOf(Number(g.gap_top)) + yOf(Number(g.gap_bottom))) / 2;
+          let py = Math.min(pad.t + ph - 18, Math.max(pad.t + 2, yMid - 8.5));
+          for (const prevY of placedYs) {
+            if (Math.abs(py - prevY) < 19) {
+              py = prevY > pad.t + ph / 2 ? Math.max(pad.t + 2, prevY - 20) : Math.min(pad.t + ph - 18, prevY + 20);
+            }
+          }
+          placedYs.push(py);
+          const tagTxt = `${g.is_today ? "▲当日缺口" : "▲未补缺口"} ${Number(g.gap_bottom).toFixed(2)}~${Number(g.gap_top).toFixed(2)}`;
+          const pillW = Math.min(164, Math.max(114, tagTxt.length * 6.5 + 12));
+          const pillH = 16.5;
+          let px = xStart + 5;
+          let leaderLine = "";
+          if (px + pillW > pad.l + pw - 2) {
+            px = Math.max(pad.l + 3, xStart - pillW - 7);
+            const lx1 = px + pillW;
+            const ly1 = py + pillH / 2;
+            leaderLine = `<line x1="${lx1.toFixed(1)}" y1="${ly1.toFixed(1)}" x2="${xStart.toFixed(1)}" y2="${yMid.toFixed(1)}" stroke="${g.is_today ? "#dc2626" : "#d97706"}" stroke-width="1.1" stroke-dasharray="2,2" />`;
+          }
+          const borderCol = g.is_today ? "#dc2626" : "#d97706";
+          const txtCol = g.is_today ? "#c81e1e" : "#9a3412";
+          return (
+            leaderLine +
+            `<rect x="${px.toFixed(1)}" y="${py.toFixed(1)}" width="${pillW.toFixed(1)}" height="${pillH}" rx="3.5" fill="rgba(255,250,242,0.95)" stroke="${borderCol}" stroke-width="1.25" />` +
+            `<text x="${(px + 5.5).toFixed(1)}" y="${(py + 11.8).toFixed(1)}" fill="${txtCol}" font-size="9.6" font-weight="800" font-family="monospace">${tagTxt}</text>`
+          );
+        })
+        .join("");
+
+      const gapHeaderHint =
+        gaps.length > 0
+          ? `<span style="color:#c81e1e; font-weight:800;">橙红阴影带 = 未回补跳空支撑区 (${gaps.length}处)</span>`
+          : `<span class="tabular" style="color:var(--ink-tertiary);">近20日无未补跳空缺口</span>`;
+
+      klineHtml = `
+        <div class="kline-chart-box">
+          <div class="kline-chart-head">
+            <span style="font-weight:700;">近 ${bars.length} 日前复权 K 线图 & 跳空缺口监测</span>
+            ${gapHeaderHint}
+          </div>
+          <svg viewBox="0 0 ${W} ${H}" style="width:100%; height:auto; display:block;" role="img" aria-label="25日前复权蜡烛K线与未补跳空缺口标注图">
+            ${gridSvg}
+            ${gapBandsSvg}
+            ${candlesSvg}
+            ${gapLabelsSvg}
+            ${xAxisSvg}
+          </svg>
+        </div>
+      `;
+    } else if (Array.isArray(item.sparkline_10d) && item.sparkline_10d.length > 2) {
       const arr = item.sparkline_10d;
       const mn = Math.min(...arr);
       const mx = Math.max(...arr);
@@ -929,7 +1095,7 @@
           return `${x.toFixed(1)},${y.toFixed(1)}`;
         })
         .join(" ");
-      sparkHtml = `
+      klineHtml = `
         <div class="sparkline-box">
           <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--ink-tertiary); margin-bottom:4px;">
             <span>近 10 个交易日价格重心轨迹 (前复权)</span>
@@ -994,6 +1160,15 @@
          </div>`
       : "";
 
+    const gapBanner = item.has_unfilled_gap
+      ? `<div class="gap-alert-banner ${item.has_today_gap ? "is-today" : ""}">
+           <span class="gap-alert-banner-title">▲ ${item.has_today_gap ? "当日跳空上涨缺口未回补" : "20日内跳空上涨缺口未回补"}</span>
+           <span class="tabular" style="font-size:11.5px; font-weight:700; color:#9a3412;">
+             ${item.gap_note || ""}
+           </span>
+         </div>`
+      : "";
+
     return `
       <div class="inspector-top">
         <div>
@@ -1005,6 +1180,7 @@
         </div>
       </div>
       ${bvolBanner}
+      ${gapBanner}
       <div class="decomp-list">
         ${barRow("原始涨跌幅 (R_i)", item.ret_pct)}
         ${barRow("大盘 Beta 水位项", item.beta_contribution_pct)}
@@ -1012,7 +1188,7 @@
         ${barRow("剥离后纯残差 ε_i", item.residual_alpha_pct)}
       </div>
       ${trapAlert}
-      ${sparkHtml}
+      ${klineHtml}
       <div class="metrics-mini-grid">${extraStats}</div>
       ${starBtnHtml}
     `;
@@ -1140,6 +1316,14 @@
     if (bvolChk) {
       bvolChk.addEventListener("change", (e) => {
         state.onlyBottomVol = Boolean(e.target.checked);
+        renderAll();
+      });
+    }
+
+    const gapChk = el("filter-only-gap");
+    if (gapChk) {
+      gapChk.addEventListener("change", (e) => {
+        state.onlyUnfilledGap = Boolean(e.target.checked);
         renderAll();
       });
     }

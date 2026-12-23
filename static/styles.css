@@ -1066,3 +1066,108 @@ body.force-mobile-preview .mobile-bottom-nav {
   cursor: pointer;
 }
 
+/* Unfilled Upward Breakaway Gap Alert & 25-Day Candlestick K-Line Chart */
+.gap-alert-stamp {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1.15;
+  color: #b45309;
+  background: #fff8eb;
+  border: 1.6px solid #d97706;
+  border-radius: 5px;
+  padding: 2px 7px;
+  margin-left: 5px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.gap-alert-stamp.is-today {
+  color: #c81e1e;
+  background: #fff1e6;
+  border-color: #dc2626;
+  box-shadow: 0 1px 5px rgba(220, 38, 38, 0.16);
+}
+
+.gap-alert-stamp.mobile {
+  font-size: 13.5px;
+  padding: 2.5px 8px;
+}
+
+.m-gap-subnote {
+  margin-top: 5px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: #fff9ed;
+  border: 1px dashed rgba(217, 119, 6, 0.52);
+  color: #9a3412;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.gap-alert-banner {
+  margin: 8px 0 6px;
+  padding: 8px 11px;
+  border-radius: 7px;
+  background: #fff8eb;
+  border: 1.8px solid #d97706;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.gap-alert-banner.is-today {
+  background: #fff2e8;
+  border-color: #dc2626;
+}
+
+.gap-alert-banner-title {
+  font-size: 14.5px;
+  font-weight: 900;
+  color: #b45309;
+  letter-spacing: 0.04em;
+}
+
+.gap-alert-banner.is-today .gap-alert-banner-title {
+  color: #c81e1e;
+}
+
+.gap-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 5px;
+  border: 1.5px solid rgba(217, 119, 6, 0.6);
+  background: #fff9ed;
+  color: #b45309;
+  font-weight: 800;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.kline-chart-box {
+  margin-top: 10px;
+  padding: 9px 10px 7px;
+  border-radius: 7px;
+  background: #ffffff;
+  border: 1px solid var(--border-hairline);
+}
+
+.kline-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  margin-bottom: 5px;
+}
+
+

@@ -257,6 +257,115 @@ def compute_ols_beta_and_residuals(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def extract_kline_and_unfilled_gaps(
+    grp: pd.DataFrame,
+    *,
+    lookback_bars: int = 25,
+    gap_window: int = 20,
+) -> dict[str, Any]:
+    """Extract 25-bar qfq candlestick K-line series and detect unfilled upward gaps today or within 20 trading days."""
+    if grp is None or grp.empty:
+        return {
+            "kline_25d": [],
+            "unfilled_gaps_20d": [],
+            "has_unfilled_gap": False,
+            "has_today_gap": False,
+            "gap_count_20d": 0,
+            "gap_badge_label": None,
+            "gap_note": None,
+        }
+
+    bars = grp.tail(lookback_bars).reset_index(drop=True)
+    kline_25d: list[dict[str, Any]] = []
+    for _, row in bars.iterrows():
+        dt_obj = pd.to_datetime(row["date"])
+        kline_25d.append(
+            {
+                "d": dt_obj.strftime("%m-%d"),
+                "full_d": str(dt_obj.date()),
+                "o": round(float(row["open"]), 2),
+                "h": round(float(row["high"]), 2),
+                "l": round(float(row["low"]), 2),
+                "c": round(float(row["close"]), 2),
+            }
+        )
+
+    n = len(bars)
+    gaps: list[dict[str, Any]] = []
+    if n >= 2:
+        start_k = max(1, n - gap_window)
+        for k in range(start_k, n):
+            prev_hi = float(bars.loc[k - 1, "high"])
+            cur_lo = float(bars.loc[k, "low"])
+            if (
+                prev_hi > 0
+                and cur_lo > prev_hi
+                and (cur_lo - prev_hi) / prev_hi >= 0.0015
+                and (cur_lo - prev_hi) >= 0.01
+            ):
+                sub_min_lo = float(bars.loc[k + 1 :, "low"].min()) if (k + 1 < n) else cur_lo
+                eff_top = min(cur_lo, sub_min_lo)
+                if (
+                    eff_top > prev_hi
+                    and (eff_top - prev_hi) / prev_hi >= 0.0012
+                    and (eff_top - prev_hi) >= 0.01
+                ):
+                    days_ago = (n - 1) - k
+                    is_today = days_ago == 0
+                    intact = sub_min_lo >= (cur_lo - 1e-6)
+                    dt_obj = pd.to_datetime(bars.loc[k, "date"])
+                    gaps.append(
+                        {
+                            "bar_idx": int(k),
+                            "date": dt_obj.strftime("%m-%d"),
+                            "full_date": str(dt_obj.date()),
+                            "days_ago": int(days_ago),
+                            "is_today": bool(is_today),
+                            "gap_bottom": round(prev_hi, 2),
+                            "gap_top": round(eff_top, 2),
+                            "raw_top": round(cur_lo, 2),
+                            "gap_pct": round((eff_top - prev_hi) / prev_hi * 100.0, 2),
+                            "intact": bool(intact),
+                        }
+                    )
+
+    has_gap = len(gaps) > 0
+    has_today = any(g["is_today"] for g in gaps)
+    badge_label = None
+    gap_note = None
+    if has_gap:
+        latest_g = gaps[-1]
+        if has_today:
+            badge_label = "当日跳空缺口"
+            prefix = (
+                f"当日跳空未补 [{latest_g['gap_bottom']:.2f}~{latest_g['gap_top']:.2f}] "
+                f"(+{latest_g['gap_pct']:.2f}%)"
+            )
+        else:
+            badge_label = (
+                f"{latest_g['days_ago']}日前未补缺口"
+                if latest_g["days_ago"] <= 5
+                else "20日未补缺口"
+            )
+            st_txt = "完全未补" if latest_g["intact"] else "回踩未补完"
+            prefix = (
+                f"{latest_g['date']} 跳空{st_txt} "
+                f"[{latest_g['gap_bottom']:.2f}~{latest_g['gap_top']:.2f}]"
+            )
+        suffix = f" · 20日内共{len(gaps)}个未补缺口" if len(gaps) > 1 else ""
+        gap_note = prefix + suffix
+
+    return {
+        "kline_25d": kline_25d,
+        "unfilled_gaps_20d": gaps,
+        "has_unfilled_gap": has_gap,
+        "has_today_gap": has_today,
+        "gap_count_20d": len(gaps),
+        "gap_badge_label": badge_label,
+        "gap_note": gap_note,
+    }
+
+
 def ensure_snapshot_schema(special_db_path: Path = DEFAULT_SPECIAL_DB) -> None:
     special_db_path.parent.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect(str(special_db_path))
@@ -497,10 +606,24 @@ def build_live_payload_from_duckdb(
             else:
                 picked = picked[picked["residual_alpha_pct"].fillna(0) >= 1.0]
         picked = rs.enrich_with_special_db(picked, str(pd.to_datetime(reg_dt).date()), special_db_path)
+        gap_lookup: dict[str, dict[str, Any]] = {}
         if not picked.empty:
+            cand_codes = set(picked["thscode"].astype(str))
+            cand_hist = feat[(feat["date"] <= reg_dt) & (feat["thscode"].isin(cand_codes))].sort_values(["thscode", "date"])
+            for cd, grp in cand_hist.groupby("thscode"):
+                gap_lookup[str(cd)] = extract_kline_and_unfilled_gaps(grp)
+
             bvol_bonus = np.where(picked["is_bottom_volume"].fillna(False), 5.0, 0.0)
+            gap_bonus = picked["thscode"].astype(str).map(
+                lambda c: 4.5
+                if gap_lookup.get(c, {}).get("has_today_gap")
+                else (3.0 if gap_lookup.get(c, {}).get("has_unfilled_gap") else 0.0)
+            )
             picked["final_alpha_score"] = (
-                picked["leader_score"] + picked["residual_alpha_pct"].clip(-5, 10) * 2.5 + bvol_bonus
+                picked["leader_score"]
+                + picked["residual_alpha_pct"].clip(-5, 10) * 2.5
+                + bvol_bonus
+                + gap_bonus
             ).round(2)
             picked = picked.sort_values("final_alpha_score", ascending=False)
 
@@ -522,6 +645,7 @@ def build_live_payload_from_duckdb(
                 d60 = round(float(r["dist_from_low60_pct"]), 1) if pd.notna(r.get("dist_from_low60_pct")) else 0.0
                 b120 = int(round(float(r["base_pos_120"]) * 100)) if pd.notna(r.get("base_pos_120")) else 0
                 bvol_note = f"距60日底 +{d60}% · 半年分位 {b120}% · 放量 {vr_val}x"
+            g_info = gap_lookup.get(code) or extract_kline_and_unfilled_gaps(pd.DataFrame())
             leaders_list.append(
                 {
                     "rank": rank_idx,
@@ -549,6 +673,13 @@ def build_live_payload_from_duckdb(
                     "hot_rank": int(r["hot_rank"]) if pd.notna(r.get("hot_rank")) else None,
                     "is_bottom_volume": is_bvol,
                     "bottom_vol_note": bvol_note,
+                    "has_unfilled_gap": g_info["has_unfilled_gap"],
+                    "has_today_gap": g_info["has_today_gap"],
+                    "gap_count_20d": g_info["gap_count_20d"],
+                    "gap_badge_label": g_info["gap_badge_label"],
+                    "gap_note": g_info["gap_note"],
+                    "unfilled_gaps_20d": g_info["unfilled_gaps_20d"],
+                    "kline_25d": g_info["kline_25d"],
                     "score": round(float(r["final_alpha_score"]), 1),
                     "sparkline_10d": spark_lookup.get(code, []),
                 }
@@ -556,6 +687,16 @@ def build_live_payload_from_duckdb(
 
         selected_codes = {x["thscode"] for x in leaders_list}
         traps_list = _build_rejected_traps(day_df, reg_key, selected_codes, name_map)
+        if traps_list:
+            trap_codes = {t["thscode"] for t in traps_list}
+            trap_hist = feat[(feat["date"] <= reg_dt) & (feat["thscode"].isin(trap_codes))].sort_values(["thscode", "date"])
+            trap_klines = {str(cd): extract_kline_and_unfilled_gaps(grp) for cd, grp in trap_hist.groupby("thscode")}
+            for t in traps_list:
+                tk = trap_klines.get(t["thscode"]) or extract_kline_and_unfilled_gaps(pd.DataFrame())
+                t["kline_25d"] = tk["kline_25d"]
+                t["unfilled_gaps_20d"] = tk["unfilled_gaps_20d"]
+                t["has_unfilled_gap"] = tk["has_unfilled_gap"]
+                t["gap_note"] = tk["gap_note"]
 
         bg_sample = day_df.dropna(subset=["ols_beta", "ret_pct"]).sample(
             n=min(120, len(day_df)), random_state=42
@@ -710,6 +851,35 @@ def build_sandbox_demonstration_payload() -> dict[str, Any]:
             score = round(68.0 + res_alpha * 3.1 + asym * 6.5 - idx * 1.4, 1)
             is_bvol = vr >= 1.50 and idx <= 2
             bvol_note = f"距60日底 +14.2% · 半年分位 22% · 放量 {vr:.2f}x" if is_bvol else None
+            demo_kline = []
+            base_c = spark[0] * 0.94
+            for bi in range(15):
+                c_v = round(base_c + (spark[0] - base_c) * (bi / 15.0), 2)
+                demo_kline.append({"d": f"11-{bi+10:02d}", "full_d": f"2026-11-{bi+10:02d}", "o": round(c_v * 0.994, 2), "h": round(c_v * 1.008, 2), "l": round(c_v * 0.988, 2), "c": c_v})
+            for si, sv in enumerate(spark):
+                o_v = round(sv * (0.988 if si == len(spark) - 1 and idx == 1 else 0.993), 2)
+                l_v = round(sv * (0.985 if si == len(spark) - 1 and idx == 1 else 0.986), 2)
+                h_v = round(sv * 1.007, 2)
+                demo_kline.append({"d": f"12-{si+10:02d}", "full_d": f"2026-12-{si+10:02d}", "o": o_v, "h": h_v, "l": l_v, "c": round(sv, 2)})
+            has_demo_gap = idx in (1, 3)
+            demo_gaps = []
+            if has_demo_gap:
+                gb = demo_kline[-2]["h"]
+                gt = round(max(gb + 0.18, demo_kline[-1]["l"]), 2)
+                demo_kline[-1]["l"] = gt
+                demo_kline[-1]["o"] = round(max(demo_kline[-1]["o"], gt + 0.05), 2)
+                demo_gaps.append({
+                    "bar_idx": len(demo_kline) - 1,
+                    "date": demo_kline[-1]["d"],
+                    "full_date": demo_kline[-1]["full_d"],
+                    "days_ago": 0,
+                    "is_today": True,
+                    "gap_bottom": gb,
+                    "gap_top": gt,
+                    "raw_top": gt,
+                    "gap_pct": round((gt - gb) / gb * 100.0, 2),
+                    "intact": True,
+                })
             leaders.append(
                 {
                     "rank": idx,
@@ -737,6 +907,13 @@ def build_sandbox_demonstration_payload() -> dict[str, Any]:
                     "hot_rank": hrank,
                     "is_bottom_volume": is_bvol,
                     "bottom_vol_note": bvol_note,
+                    "has_unfilled_gap": has_demo_gap,
+                    "has_today_gap": has_demo_gap,
+                    "gap_count_20d": len(demo_gaps),
+                    "gap_badge_label": "当日跳空缺口" if has_demo_gap else None,
+                    "gap_note": f"当日跳空未补 [{demo_gaps[0]['gap_bottom']:.2f}~{demo_gaps[0]['gap_top']:.2f}]" if has_demo_gap else None,
+                    "unfilled_gaps_20d": demo_gaps,
+                    "kline_25d": demo_kline,
                     "score": score,
                     "sparkline_10d": spark,
                 }
