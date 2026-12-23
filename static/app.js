@@ -9,6 +9,15 @@
   );
   const STATIC_WL_KEY = "ths_alpha_watchlist_v1";
 
+  const initialUrlView = (() => {
+    try {
+      const v = new URLSearchParams(window.location.search).get("view");
+      return v === "mobile" || v === "desktop" || v === "auto" ? v : "auto";
+    } catch (e) {
+      return "auto";
+    }
+  })();
+
   const state = {
     payload: null,
     snapshotRev: 0,
@@ -16,7 +25,7 @@
     activeRegime: "CRASH",
     viewMode: "leaders", // "leaders" | "traps" | "watchlist"
     mobileTab: "leaders", // "leaders" | "traps" | "scatter" | "watchlist"
-    deviceMode: "auto", // "auto" | "desktop" | "mobile"
+    deviceMode: initialUrlView, // "auto" | "desktop" | "mobile"
     mobileFiltersOpen: false,
     minAlpha: 0.5,
     minUpBeta: 0.8,
