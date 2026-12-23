@@ -1,5 +1,11 @@
 [
   {
+    "time": "12-23 21:55:10",
+    "job_type": "POST_CLOSE_DAILY",
+    "status": "OK",
+    "detail": "交易日 2026-12-23 · 识别环境=CRASH (全A中位数 -2.43%) · 使用本地已同步的 250 日前复权截面种子生成"
+  },
+  {
     "time": "12-23 21:43:09",
     "job_type": "POST_CLOSE_DAILY",
     "status": "OK",

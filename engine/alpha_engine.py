@@ -29,12 +29,14 @@ import pandas as pd
 import os
 
 HUB_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = HUB_ROOT / "scripts"
 ENGINE_DIR = Path(__file__).resolve().parent
-DEFAULT_MARKET_DB = HUB_ROOT / "data" / "market.duckdb"
+DEFAULT_MARKET_DB = Path("/home/antigravity/Financial-API/data/market.duckdb")
 DEFAULT_SPECIAL_DB = HUB_ROOT / "data" / "ths_special.duckdb"
 
 for _cand in (
     str(ENGINE_DIR),
+    str(SCRIPTS_DIR),
     os.environ.get("FUYAO_SCRIPTS_DIR", ""),
     "/tmp/Financial-API/python/toolkit/fuyao/scripts",
     "/home/antigravity/Financial-API/python/toolkit/fuyao/scripts",
@@ -221,6 +223,37 @@ def compute_ols_beta_and_residuals(df: pd.DataFrame) -> pd.DataFrame:
     out["_res_lag1"] = out.groupby("thscode")["residual_alpha_pct"].shift(1)
     out["cum10_residual_pct"] = _roll_sum("residual_alpha_pct", 10, 5).round(2)
     out["pre5_residual_pct"] = _roll_sum("_res_lag1", 5, 3).round(2)
+
+    def _roll_min(col: str, win: int, min_p: int) -> pd.Series:
+        return out.groupby("thscode")[col].rolling(win, min_periods=min_p).min().reset_index(level=0, drop=True)
+
+    def _roll_max(col: str, win: int, min_p: int) -> pd.Series:
+        return out.groupby("thscode")[col].rolling(win, min_periods=min_p).max().reset_index(level=0, drop=True)
+
+    out["_close_lag1"] = out.groupby("thscode")["close"].shift(1)
+    out["_min_close_5d"] = _roll_min("_close_lag1", 5, 2)
+    out["_low120"] = _roll_min("low", 120, 40)
+    out["_high120"] = _roll_max("high", 120, 40)
+    out["_low60"] = _roll_min("low", 60, 30)
+
+    span120 = (out["_high120"] - out["_low120"]).replace(0, np.nan)
+    out["base_pos_120"] = ((out["_min_close_5d"] - out["_low120"]) / span120).clip(0.0, 1.0)
+    out["dist_from_low60_pct"] = (
+        (out["_min_close_5d"] / out["_low60"].replace(0, np.nan) - 1.0) * 100.0
+    ).clip(lower=0.0)
+
+    # Genuine Bottom Volume Expansion (真·底部放量):
+    # Active volume expansion (>=1.50x 20d base) + positive strong close (CLV>=0.55) + unextended low launch base
+    out["is_bottom_volume"] = (
+        (out["vol_ratio"].fillna(0) >= 1.50)
+        & (out["ret_pct"].fillna(0) > 0.0)
+        & (out["clv"].fillna(0) >= 0.55)
+        & (out["ret20_pre_pct"].fillna(99.0) <= 16.0)
+        & (
+            (out["base_pos_120"].fillna(1.0) <= 0.48)
+            | (out["dist_from_low60_pct"].fillna(99.0) <= 22.0)
+        )
+    )
     return out
 
 
@@ -465,8 +498,9 @@ def build_live_payload_from_duckdb(
                 picked = picked[picked["residual_alpha_pct"].fillna(0) >= 1.0]
         picked = rs.enrich_with_special_db(picked, str(pd.to_datetime(reg_dt).date()), special_db_path)
         if not picked.empty:
+            bvol_bonus = np.where(picked["is_bottom_volume"].fillna(False), 5.0, 0.0)
             picked["final_alpha_score"] = (
-                picked["leader_score"] + picked["residual_alpha_pct"].clip(-5, 10) * 2.5
+                picked["leader_score"] + picked["residual_alpha_pct"].clip(-5, 10) * 2.5 + bvol_bonus
             ).round(2)
             picked = picked.sort_values("final_alpha_score", ascending=False)
 
@@ -481,6 +515,13 @@ def build_live_payload_from_duckdb(
         leaders_list = []
         for rank_idx, (_, r) in enumerate(top_picked.iterrows(), start=1):
             code = str(r["thscode"])
+            is_bvol = bool(r.get("is_bottom_volume", False))
+            vr_val = round(float(r["vol_ratio"]), 2) if pd.notna(r.get("vol_ratio")) else 1.0
+            bvol_note = None
+            if is_bvol:
+                d60 = round(float(r["dist_from_low60_pct"]), 1) if pd.notna(r.get("dist_from_low60_pct")) else 0.0
+                b120 = int(round(float(r["base_pos_120"]) * 100)) if pd.notna(r.get("base_pos_120")) else 0
+                bvol_note = f"距60日底 +{d60}% · 半年分位 {b120}% · 放量 {vr_val}x"
             leaders_list.append(
                 {
                     "rank": rank_idx,
@@ -499,13 +540,15 @@ def build_live_payload_from_duckdb(
                     "cum10_residual_pct": round(float(r["cum10_residual_pct"]), 2) if pd.notna(r.get("cum10_residual_pct")) else 0.0,
                     "pre5_residual_pct": round(float(r["pre5_residual_pct"]), 2) if pd.notna(r.get("pre5_residual_pct")) else 0.0,
                     "clv": round(float(r["clv"]), 2),
-                    "vol_ratio": round(float(r["vol_ratio"]), 2) if pd.notna(r.get("vol_ratio")) else 1.0,
+                    "vol_ratio": vr_val,
                     "adv20_yi": round(float(r["adv20_pre"]) / 1e8, 2) if pd.notna(r.get("adv20_pre")) else 0.0,
                     "cog_r2_10": round(float(r["cog_r2_10"]), 2) if pd.notna(r.get("cog_r2_10")) else None,
                     "max_pullback3_pct": round(float(r["max_pullback3_pct"]), 2) if pd.notna(r.get("max_pullback3_pct")) else None,
                     "div_vol_shrink_ratio": round(float(r["div_vol_shrink_ratio"]), 2) if pd.notna(r.get("div_vol_shrink_ratio")) else None,
                     "org_net_yi": round(float(r["org_net_value"]) / 1e8, 3) if pd.notna(r.get("org_net_value")) else None,
                     "hot_rank": int(r["hot_rank"]) if pd.notna(r.get("hot_rank")) else None,
+                    "is_bottom_volume": is_bvol,
+                    "bottom_vol_note": bvol_note,
                     "score": round(float(r["final_alpha_score"]), 1),
                     "sparkline_10d": spark_lookup.get(code, []),
                 }
@@ -665,6 +708,8 @@ def build_sandbox_demonstration_payload() -> dict[str, Any]:
             res_alpha = round(ret_p - beta_contrib - sec_eff, 2)
             asym = round(up_b / max(dn_b, 0.35), 2)
             score = round(68.0 + res_alpha * 3.1 + asym * 6.5 - idx * 1.4, 1)
+            is_bvol = vr >= 1.50 and idx <= 2
+            bvol_note = f"距60日底 +14.2% · 半年分位 22% · 放量 {vr:.2f}x" if is_bvol else None
             leaders.append(
                 {
                     "rank": idx,
@@ -690,6 +735,8 @@ def build_sandbox_demonstration_payload() -> dict[str, Any]:
                     "div_vol_shrink_ratio": div_shrink,
                     "org_net_yi": org_yi,
                     "hot_rank": hrank,
+                    "is_bottom_volume": is_bvol,
+                    "bottom_vol_note": bvol_note,
                     "score": score,
                     "sparkline_10d": spark,
                 }

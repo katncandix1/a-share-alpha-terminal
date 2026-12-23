@@ -21,6 +21,7 @@
     minAlpha: 0.5,
     minUpBeta: 0.8,
     boardFilter: "ALL",
+    onlyBottomVol: false,
     searchQuery: "",
     selectedCode: null,
     nextRunEpochMs: null,
@@ -424,6 +425,7 @@
     const list = (regObj && regObj.leaders) || [];
     const q = state.searchQuery.trim().toLowerCase();
     return list.filter((item) => {
+      if (state.onlyBottomVol && !item.is_bottom_volume) return false;
       const alphaMetric =
         state.activeRegime === "CHOP" ? item.cum10_residual_pct : item.residual_alpha_pct;
       if (alphaMetric < state.minAlpha) return false;
@@ -466,6 +468,8 @@
         clv: found?.clv || 0,
         vol_ratio: found?.vol_ratio || 1.0,
         adv20_yi: found?.adv20_yi || 0,
+        is_bottom_volume: Boolean(found?.is_bottom_volume),
+        bottom_vol_note: found?.bottom_vol_note || null,
         score: found?.score || 0,
         sparkline_10d: found?.sparkline_10d || [],
       };
@@ -514,6 +518,10 @@
     const kpiMkt = el("kpi-mkt-ret");
     kpiMkt.textContent = fmtPct(mktRet);
     kpiMkt.className = `kpi-val tabular ${colorClass(mktRet)}`;
+
+    const totalBvolInRegime = ((regObj && regObj.leaders) || []).filter((x) => x.is_bottom_volume).length;
+    const bvolBadge = el("bvol-count-badge");
+    if (bvolBadge) bvolBadge.textContent = String(totalBvolInRegime);
 
     const filteredLeaders = getFilteredLeaders(regObj);
     const traps = regObj.rejected_traps || [];
@@ -597,7 +605,7 @@
       const emptyMsg =
         state.viewMode === "watchlist"
           ? "跨端自选池为空：点击任意股票左侧「☆」即可在手机浏览器与电脑网页间实时同步跟踪。"
-          : "当前过滤阈值下暂无匹配标的，可适当调低上方滑块。";
+          : "当前过滤阈值下暂无匹配标的，可适当调低上方滑块或取消「只看底部放量」。";
       el("quant-table-body").innerHTML = `
         <tr><td colspan="8" style="text-align:center; padding:26px; color:var(--ink-tertiary);">${emptyMsg}</td></tr>`;
       return;
@@ -617,15 +625,22 @@
         }
 
         const selClass = r.thscode === state.selectedCode ? "selected" : "";
+        const bvolRowClass = r.is_bottom_volume ? "has-bottom-vol" : "";
+        const bvolStampHtml = r.is_bottom_volume
+          ? `<span class="bottom-vol-stamp" title="${r.bottom_vol_note || "低位底座显著放量主动上攻"}">底部放量</span>`
+          : "";
         const resClass = r.residual_alpha_pct >= 0 ? "pos" : "neg";
         const starred = isStarred(r.thscode);
         return `
-          <tr class="${selClass}" data-code="${r.thscode}">
+          <tr class="${selClass} ${bvolRowClass}" data-code="${r.thscode}">
             <td>
               <div style="display:flex; align-items:center; gap:4px;">
                 <button type="button" class="star-btn ${starred ? "starred" : ""}" data-star="${r.thscode}" data-name="${r.name}" title="加入/移出手机与电脑同步自选">${starred ? "★" : "☆"}</button>
                 <div>
-                  <div class="stock-cell-name">${r.name}</div>
+                  <div style="display:flex; align-items:center; flex-wrap:wrap; gap:2px;">
+                    <span class="stock-cell-name">${r.name}</span>
+                    ${bvolStampHtml}
+                  </div>
                   <div class="stock-cell-meta tabular">${r.thscode} · ${r.board_group}</div>
                 </div>
               </div>
@@ -724,13 +739,23 @@
       .map((r) => {
         const starred = isStarred(r.thscode);
         const resClass = r.residual_alpha_pct >= 0 ? "pos" : "neg";
+        const bvolCardClass = r.is_bottom_volume ? "has-bottom-vol" : "";
+        const bvolMobileStamp = r.is_bottom_volume
+          ? `<span class="bottom-vol-stamp mobile">底部放量</span>`
+          : "";
+        const bvolSubNote = r.is_bottom_volume && r.bottom_vol_note
+          ? `<div class="m-bvol-subnote tabular">重点提醒 · ${r.bottom_vol_note}</div>`
+          : "";
         return `
-          <div class="m-stock-card" data-mcard="${r.thscode}">
+          <div class="m-stock-card ${bvolCardClass}" data-mcard="${r.thscode}">
             <div class="m-card-top">
               <div style="display:flex; align-items:center; gap:6px;">
                 <button type="button" class="star-btn ${starred ? "starred" : ""}" data-star="${r.thscode}" data-name="${r.name}" style="font-size:17px;">${starred ? "★" : "☆"}</button>
                 <div>
-                  <span class="stock-cell-name" style="font-size:15px;">${r.name}</span>
+                  <div style="display:flex; align-items:center; flex-wrap:wrap; gap:2px;">
+                    <span class="stock-cell-name" style="font-size:15px;">${r.name}</span>
+                    ${bvolMobileStamp}
+                  </div>
                   <div class="stock-cell-meta tabular">${r.thscode} · ${r.board_group}</div>
                 </div>
               </div>
@@ -744,6 +769,7 @@
               <span>β+ ${r.upside_beta.toFixed(2)} / β- ${r.downside_beta.toFixed(2)}</span>
               <span style="font-weight:700; color:var(--navy-accent);">得分 ${r.score.toFixed(1)}</span>
             </div>
+            ${bvolSubNote}
           </div>
         `;
       })
@@ -959,6 +985,15 @@
         </div>
       `;
 
+    const bvolBanner = item.is_bottom_volume
+      ? `<div class="bottom-vol-banner">
+           <span class="bottom-vol-banner-big">底部放量</span>
+           <span class="tabular" style="font-size:12px; font-weight:700; color:#b91c1c;">
+             ${item.bottom_vol_note || "低位起涨底座显著放量主动上攻"}
+           </span>
+         </div>`
+      : "";
+
     return `
       <div class="inspector-top">
         <div>
@@ -969,6 +1004,7 @@
           ${fmtPct(item.ret_pct)}
         </div>
       </div>
+      ${bvolBanner}
       <div class="decomp-list">
         ${barRow("原始涨跌幅 (R_i)", item.ret_pct)}
         ${barRow("大盘 Beta 水位项", item.beta_contribution_pct)}
@@ -1099,6 +1135,14 @@
       state.boardFilter = e.target.value;
       renderAll();
     });
+
+    const bvolChk = el("filter-only-bottom-vol");
+    if (bvolChk) {
+      bvolChk.addEventListener("change", (e) => {
+        state.onlyBottomVol = Boolean(e.target.checked);
+        renderAll();
+      });
+    }
 
     el("search-stock-input").addEventListener("input", (e) => {
       state.searchQuery = e.target.value;

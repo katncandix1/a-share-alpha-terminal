@@ -979,3 +979,90 @@ body.force-mobile-preview .mobile-bottom-nav {
     grid-template-columns: 1fr;
   }
 }
+
+/* Prominent Four-Character Red Alert: 底部放量 (Desktop + Mobile Synced) */
+.bottom-vol-stamp {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15.5px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  line-height: 1.15;
+  color: #d91e18;
+  background: #fff1f0;
+  border: 2px solid #d91e18;
+  border-radius: 5px;
+  padding: 2px 8px;
+  margin-left: 6px;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(217, 30, 24, 0.18);
+  vertical-align: middle;
+}
+
+.bottom-vol-stamp.mobile {
+  font-size: 17px;
+  padding: 2.5px 9px;
+}
+
+.quant-table tbody tr.has-bottom-vol {
+  box-shadow: inset 4px 0 0 #d91e18;
+  background: linear-gradient(90deg, rgba(217, 30, 24, 0.04) 0%, transparent 28%);
+}
+
+.quant-table tbody tr.has-bottom-vol.selected {
+  background: hsl(216, 48%, 94%);
+  box-shadow: inset 4px 0 0 #d91e18;
+}
+
+.m-stock-card.has-bottom-vol {
+  border-left: 4.5px solid #d91e18;
+  background: linear-gradient(90deg, rgba(217, 30, 24, 0.04) 0%, #ffffff 38%);
+}
+
+.m-bvol-subnote {
+  margin-top: 6px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: #fff2f1;
+  border: 1px dashed rgba(217, 30, 24, 0.42);
+  color: #b91c1c;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.bottom-vol-banner {
+  margin: 10px 0 6px;
+  padding: 9px 12px;
+  border-radius: 7px;
+  background: #fff1f0;
+  border: 2px solid #d91e18;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bottom-vol-banner-big {
+  font-size: 20px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: #d91e18;
+  line-height: 1.1;
+}
+
+.bottom-vol-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 5px;
+  border: 1.5px solid rgba(217, 30, 24, 0.55);
+  background: #fff5f4;
+  color: #c81e1e;
+  font-weight: 800;
+  font-size: 12px;
+  cursor: pointer;
+}
+
