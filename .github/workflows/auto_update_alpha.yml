@@ -1,0 +1,102 @@
+name: Auto Update 4-Regime Beta-Stripped Alpha Terminal (30m Intraday & Post-Close)
+
+on:
+  schedule:
+    # 错开 GitHub Actions :00/:30 全球队列拥堵峰值，在每个30分钟节点后准点拉取并同步手机与电脑双端：
+    # 北京时间 09:34 (UTC 01:34) - 早盘开盘首轮截面
+    - cron: '34 1 * * 1-5'
+    # 北京时间 10:04, 10:34, 11:04, 11:34 (UTC 02:04-03:34) - 早盘每30分钟 & 11:30午盘定格
+    - cron: '4,34 2,3 * * 1-5'
+    # 北京时间 13:04, 13:34, 14:04, 14:34 (UTC 05:04-06:34) - 午盘每30分钟
+    - cron: '4,34 5,6 * * 1-5'
+    # 北京时间 15:06, 15:36 (UTC 07:06, 07:36) - 15:00收盘定格 & 盘后初版复权结算
+    - cron: '6,36 7 * * 1-5'
+    # 北京时间 17:42 (UTC 09:42) - 盘后复权日结、龙虎榜席位归档与250日滚动种子刷新
+    - cron: '42 9 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      sync_mode:
+        description: 'Sync mode (auto / intraday / post-close)'
+        required: false
+        default: 'auto'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: alpha-terminal-auto-update
+  cancel-in-progress: false
+
+jobs:
+  update-alpha-snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Guard against severely delayed overnight schedule triggers
+        id: time_guard
+        run: |
+          HM=$(TZ=Asia/Shanghai date '+%H%M')
+          DOW=$(TZ=Asia/Shanghai date '+%u')
+          echo "Current Beijing time HM=${HM}, DOW=${DOW}, event=${{ github.event_name }}"
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            if [ "${DOW}" -gt 5 ] || [ "${HM}" -lt 0920 ] || [ "${HM}" -gt 1930 ]; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "Skipping delayed out-of-hours schedule run at Beijing HM=${HM}."
+              exit 0
+            fi
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        if: steps.time_guard.outputs.skip != 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        if: steps.time_guard.outputs.skip != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Restore DuckDB cache
+        if: steps.time_guard.outputs.skip != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/market.duckdb
+            data/ths_special.duckdb
+          key: ths-alpha-duckdb-${{ github.run_id }}
+          restore-keys: |
+            ths-alpha-duckdb-
+
+      - name: Install Tonghuashun Financial-API marketdb & fuyao toolkit
+        if: steps.time_guard.outputs.skip != 'true'
+        run: |
+          pip install --upgrade pip duckdb pandas pyarrow numpy
+          git clone --depth 1 https://github.com/Hithink-Tech-Org/Financial-API.git /tmp/Financial-API
+          pip install /tmp/Financial-API/python
+
+      - name: Sync Tonghuashun market data & publish synchronized mobile/desktop snapshot
+        if: steps.time_guard.outputs.skip != 'true'
+        env:
+          HITHINK_FINANCE_API_KEY: ${{ secrets.HITHINK_FINANCE_API_KEY }}
+          FUYAO_SCRIPTS_DIR: /tmp/Financial-API/python/toolkit/fuyao/scripts
+        run: |
+          HM=$(TZ=Asia/Shanghai date '+%H%M')
+          MODE="${{ github.event.inputs.sync_mode || 'auto' }}"
+          if [ "${HM}" -ge 1700 ]; then
+            python3 update_pages_snapshot.py --mode "${MODE}" --export-seed
+          else
+            python3 update_pages_snapshot.py --mode "${MODE}"
+          fi
+
+      - name: Commit & push updated mobile/desktop webpage snapshot
+        if: steps.time_guard.outputs.skip != 'true'
+        run: |
+          git config user.name "alpha-terminal-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add index.html data/dashboard.json data/version.json data/update_logs.json data/seed/
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(snapshot): 30m/post-close dual-device sync ($(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M CST'))"
+            git pull --rebase -X theirs origin main || true
+            git push origin HEAD:main
+          fi

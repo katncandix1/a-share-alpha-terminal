@@ -1,0 +1,9 @@
+{
+  "name": "A股四象限剥离Beta选股终端",
+  "short_name": "纯Alpha选股",
+  "description": "大跌/震荡/大涨/连涨分歧四象限剥离Beta纯残差Alpha监控（盘中30分钟与盘后自动同步）",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#faf8f4",
+  "theme_color": "#1b3358"
+}

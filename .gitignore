@@ -1,0 +1,10 @@
+*.duckdb
+*.duckdb.wal
+.cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+*.env
+credentials*
+.DS_Store
