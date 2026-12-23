@@ -55,8 +55,8 @@ REGIME_META: dict[str, dict[str, str]] = {
         "code": "CRASH",
         "label": "大盘大跌 · 剥离低Beta真抗跌",
         "short_label": "大跌抗跌",
-        "benchmark_desc": "剔除水电/银行等低Beta避险股与冷门庄股，锁定高上行弹性(β+≥0.85)且残差Alpha显著为正的主动承接标的",
-        "core_formula": "ε_i = R_i - β_down·R_m - Sector_Adj ≥ +2.5% 且 β+ ≥ 0.85, CLV ≥ 0.60",
+        "benchmark_desc": "双轨制选股：①右侧高进攻弹性(β+≥0.85)真抗跌领涨股 ∪ ②半年底(≤25%分位)放巨量(≥2x & ≥3亿)突破MA20逆势起爆反转股；剔除缩量水电/银行避险假象",
+        "core_formula": "轨道A: ε_i ≥ +2.5% & β+ ≥ 0.85 | 轨道B(底部爆量起爆): 半年分位≤25% & 量比2~6.5x(额≥3亿) & 破MA20 & CLV≥0.72",
     },
     "CHOP": {
         "code": "CHOP",
@@ -487,6 +487,43 @@ def _format_trap_row(r: pd.Series, name_map: dict[str, str], trap_type: str, rea
     }
 
 
+def screen_bottom_ignition_track(day_df: pd.DataFrame, regime: str) -> pd.DataFrame:
+    """Track B: Bottom-Reversal Institutional Volume Ignition (底部爆量逆势起爆通道).
+
+    Captures genuine multi-month bottom reversals (base_pos_120 <= 0.25, dist_from_low60 <= 15%)
+    where >=3.0e8 yuan institutional turnover (2.0x..6.5x quiet bottom base) breaks decisively
+    above MA20 with high CLV (>=0.72), exempting them from right-side MA20>=MA60, dd_from_high60<=15%,
+    vol_ratio<=2.8x, and dormant-period historical beta+ thresholds while rejecting passive low-vol utilities.
+    """
+    if day_df is None or day_df.empty:
+        return pd.DataFrame()
+    min_alpha = 5.0 if regime == "CRASH" else 3.5
+    cond = (
+        (day_df["base_pos_120"].fillna(1.0) <= 0.25)
+        & (day_df["dist_from_low60_pct"].fillna(99.0) <= 15.0)
+        & (day_df["ret20_pre_pct"].fillna(99.0).between(-10.0, 12.0))
+        & (day_df["close"] >= day_df["ma20"] * 1.015)
+        & (day_df["vol_ratio"].fillna(0.0).between(2.00, 6.50))
+        & (day_df["turnover"].fillna(0.0) >= 3.0e8)
+        & (day_df["ret_pct"].fillna(0.0).between(2.5, 20.6))
+        & (day_df["alpha_pct"].fillna(0.0) >= min_alpha)
+        & (day_df["residual_alpha_pct"].fillna(0.0) >= 3.0)
+        & (day_df["clv"].fillna(0.0) >= 0.72)
+    )
+    tb = day_df[cond].copy()
+    if tb.empty:
+        return tb
+    tb["leader_score"] = (
+        tb["alpha_pct"].clip(0, 14) * 2.8
+        + tb["clv"] * 22.0
+        + tb["vol_ratio"].clip(2.0, 5.0) * 4.5
+        + (25.0 - (tb["base_pos_120"] * 100.0).clip(0, 25)) * 0.65
+    ).round(2)
+    tb["is_bottom_ignition"] = True
+    tb["is_bottom_volume"] = True
+    return tb
+
+
 def build_live_payload_from_duckdb(
     market_db_path: Path = DEFAULT_MARKET_DB,
     special_db_path: Path = DEFAULT_SPECIAL_DB,
@@ -600,11 +637,25 @@ def build_live_payload_from_duckdb(
 
         picked = rle.screen_by_regime(non_st_df, reg_key)  # type: ignore[arg-type]
         if not picked.empty:
-            picked = picked[picked["upside_beta"] >= 0.80]
+            picked = picked[picked["upside_beta"] >= 0.80].copy()
             if reg_key == "CHOP":
                 picked = picked[picked["cum10_residual_pct"].fillna(0) >= 3.5]
             else:
                 picked = picked[picked["residual_alpha_pct"].fillna(0) >= 1.0]
+            picked["is_bottom_ignition"] = False
+
+        track_b = screen_bottom_ignition_track(non_st_df, reg_key)
+        if not track_b.empty:
+            if picked.empty:
+                picked = track_b
+            else:
+                tb_codes = set(track_b["thscode"].astype(str))
+                picked.loc[picked["thscode"].astype(str).isin(tb_codes), "is_bottom_ignition"] = True
+                existing_codes = set(picked["thscode"].astype(str))
+                new_tb = track_b[~track_b["thscode"].astype(str).isin(existing_codes)]
+                if not new_tb.empty:
+                    picked = pd.concat([picked, new_tb], ignore_index=True)
+
         picked = rs.enrich_with_special_db(picked, str(pd.to_datetime(reg_dt).date()), special_db_path)
         gap_lookup: dict[str, dict[str, Any]] = {}
         if not picked.empty:
@@ -614,6 +665,7 @@ def build_live_payload_from_duckdb(
                 gap_lookup[str(cd)] = extract_kline_and_unfilled_gaps(grp)
 
             bvol_bonus = np.where(picked["is_bottom_volume"].fillna(False), 5.0, 0.0)
+            ign_bonus = np.where(picked.get("is_bottom_ignition", pd.Series(False, index=picked.index)).fillna(False), 3.0, 0.0)
             gap_bonus = picked["thscode"].astype(str).map(
                 lambda c: 4.5
                 if gap_lookup.get(c, {}).get("has_today_gap")
@@ -623,6 +675,7 @@ def build_live_payload_from_duckdb(
                 picked["leader_score"]
                 + picked["residual_alpha_pct"].clip(-5, 10) * 2.5
                 + bvol_bonus
+                + ign_bonus
                 + gap_bonus
             ).round(2)
             picked = picked.sort_values("final_alpha_score", ascending=False)
@@ -638,13 +691,18 @@ def build_live_payload_from_duckdb(
         leaders_list = []
         for rank_idx, (_, r) in enumerate(top_picked.iterrows(), start=1):
             code = str(r["thscode"])
-            is_bvol = bool(r.get("is_bottom_volume", False))
+            is_ign = bool(r.get("is_bottom_ignition", False))
+            is_bvol = bool(r.get("is_bottom_volume", False)) or is_ign
             vr_val = round(float(r["vol_ratio"]), 2) if pd.notna(r.get("vol_ratio")) else 1.0
+            turn_yi = round(float(r.get("turnover", 0.0)) / 1e8, 2) if pd.notna(r.get("turnover")) else 0.0
             bvol_note = None
             if is_bvol:
                 d60 = round(float(r["dist_from_low60_pct"]), 1) if pd.notna(r.get("dist_from_low60_pct")) else 0.0
                 b120 = int(round(float(r["base_pos_120"]) * 100)) if pd.notna(r.get("base_pos_120")) else 0
-                bvol_note = f"距60日底 +{d60}% · 半年分位 {b120}% · 放量 {vr_val}x"
+                if is_ign:
+                    bvol_note = f"底部爆量起爆通道 · 半年分位 {b120}% · 距60日底 +{d60}% · 爆量 {vr_val}x ({turn_yi}亿)"
+                else:
+                    bvol_note = f"距60日底 +{d60}% · 半年分位 {b120}% · 放量 {vr_val}x"
             g_info = gap_lookup.get(code) or extract_kline_and_unfilled_gaps(pd.DataFrame())
             leaders_list.append(
                 {
@@ -672,6 +730,7 @@ def build_live_payload_from_duckdb(
                     "org_net_yi": round(float(r["org_net_value"]) / 1e8, 3) if pd.notna(r.get("org_net_value")) else None,
                     "hot_rank": int(r["hot_rank"]) if pd.notna(r.get("hot_rank")) else None,
                     "is_bottom_volume": is_bvol,
+                    "is_bottom_ignition": is_ign,
                     "bottom_vol_note": bvol_note,
                     "has_unfilled_gap": g_info["has_unfilled_gap"],
                     "has_today_gap": g_info["has_today_gap"],

@@ -440,7 +440,9 @@
       const alphaMetric =
         state.activeRegime === "CHOP" ? item.cum10_residual_pct : item.residual_alpha_pct;
       if (alphaMetric < state.minAlpha) return false;
-      if (item.upside_beta < state.minUpBeta) return false;
+      if (!(item.is_bottom_ignition && state.minUpBeta <= 0.80) && item.upside_beta < state.minUpBeta) {
+        return false;
+      }
       if (state.boardFilter !== "ALL") {
         if (state.boardFilter === "主板") {
           if (!String(item.board_group).includes("主板")) return false;
@@ -480,6 +482,7 @@
         vol_ratio: found?.vol_ratio || 1.0,
         adv20_yi: found?.adv20_yi || 0,
         is_bottom_volume: Boolean(found?.is_bottom_volume),
+        is_bottom_ignition: Boolean(found?.is_bottom_ignition),
         bottom_vol_note: found?.bottom_vol_note || null,
         has_unfilled_gap: Boolean(found?.has_unfilled_gap),
         has_today_gap: Boolean(found?.has_today_gap),
