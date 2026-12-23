@@ -1,21 +1,28 @@
 #!/usr/bin/env python3
-"""Multi-Factor Beta-Neutralized Residual Alpha Engine (盘中30分钟 + 盘后日结).
+"""Multi-Factor Beta-Neutralized Residual Alpha & Immediate-Breakout Engine (盘中30分钟 + 盘后日结).
 
-Decomposes raw A-share returns into:
-    R_i = (Beta_m * R_market) + Sector_Effect + Residual_Alpha (epsilon_i)
-
-Strips out:
-  1. Market Beta water-level (both low-beta defensive illusions in crashes and high-beta passengers in rallies)
-  2. Asymmetric Beta mismatch (requires high Upside/Downside Beta asymmetry: Beta+ >= 0.85, Beta+/Beta- >= 1.05)
-  3. Intra-day time-of-day volume distortion (A-share U-shaped intraday cumulative volume curve normalization)
-  4. Liquidity & micro-cap manipulation traps (requires ADV20 >= 1.5B RMB equivalents / 1.5e8 yuan)
-  5. Late-cycle over-extension & broken limit-up (炸板池) traps
+Core Guarantees:
+  1. 100% Zero *ST / ST / ＳＴ / 退市 stocks across every tab and historical archive.
+  2. Strict Stronger-Than-Market rule on every trading day (zero stocks weaker than market/index).
+  3. Five Core Pools (Desktop & Mobile Synced):
+     - 四象限强股 (CRASH / CHOP / SURGE / RALLY_DIVERGENCE): Dual-Track Right-Side + Bottom-Volume Ignition
+     - 盘中 (Intraday Top 5 + 30-min dynamic cumulative additions of new Top-5 buyable leaders)
+     - 精选 (Today's Top 10 most buyable immediate & sustained leaders based strictly on T-1 close setup)
+     - 昨日 (Persisted Yesterday's Top 10 featured picks + post-entry max gain & cumulative return)
+     - 前日 (Persisted Day-Before-Yesterday's Top 10 featured picks + post-entry max gain & cumulative return)
+  4. Per-Stock Rich Institutional Profile:
+     - Official Tonghuashun Industry / Sub-Industry / Leading Concept Boards
+     - Market-wide O'Neil RPS (RPS20 / RPS60 / RPS120)
+     - Latest Quarter Revenue & Deducted Non-Recurring Net Profit (扣非净利润) YoY & Single-Quarter QoQ
+     - 2027E & 2028E Institutional Consensus Forward PE
+     - Synthesized Core Resilience / Leadership Reason + 底部放量 Red Alert + 25d Candlestick K-Line with Unfilled Gaps
 """
 
 from __future__ import annotations
 
 import json
 import math
+import os
 import sys
 from datetime import datetime, time as dtime
 from pathlib import Path
@@ -26,13 +33,12 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-import os
-
 HUB_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = HUB_ROOT / "scripts"
 ENGINE_DIR = Path(__file__).resolve().parent
 DEFAULT_MARKET_DB = Path("/home/antigravity/Financial-API/data/market.duckdb")
 DEFAULT_SPECIAL_DB = HUB_ROOT / "data" / "ths_special.duckdb"
+DEFAULT_CACHE_DIR = HUB_ROOT / "data" / "cache"
 
 for _cand in (
     str(ENGINE_DIR),
@@ -44,6 +50,7 @@ for _cand in (
     if _cand and Path(_cand).exists() and _cand not in sys.path:
         sys.path.insert(0, _cand)
 
+import enrichment_provider as ep  # noqa: E402
 import fuyao_client as fc  # noqa: E402
 import regime_leader_engine as rle  # noqa: E402
 import resilience_strategy as rs  # noqa: E402
@@ -53,37 +60,45 @@ SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 REGIME_META: dict[str, dict[str, str]] = {
     "CRASH": {
         "code": "CRASH",
-        "label": "大盘大跌 · 剥离低Beta真抗跌",
+        "label": "大盘大跌 · 逆势真抗跌",
         "short_label": "大跌抗跌",
-        "benchmark_desc": "双轨制选股：①右侧高进攻弹性(β+≥0.85)真抗跌领涨股 ∪ ②半年底(≤25%分位)放巨量(≥2x & ≥3亿)突破MA20逆势起爆反转股；剔除缩量水电/银行避险假象",
-        "core_formula": "轨道A: ε_i ≥ +2.5% & β+ ≥ 0.85 | 轨道B(底部爆量起爆): 半年分位≤25% & 量比2~6.5x(额≥3亿) & 破MA20 & CLV≥0.72",
+        "benchmark_desc": "严格只选强于大盘个股 · 双轨制：①右侧高弹性(β+≥0.85)真抗跌领涨股 ∪ ②半年底(≤25%分位)爆量(≥2x & ≥3亿)突破MA20反转股",
+        "core_formula": "轨道A: R_i > R_m & ε_i ≥ +2.5% & β+ ≥ 0.85 | 轨道B(底部爆量): 半年分位≤25% & 量比2~6.5x(额≥3亿) & 破MA20 & CLV≥0.72",
     },
     "CHOP": {
         "code": "CHOP",
-        "label": "大盘震荡 · 剥离轮动重心上移",
+        "label": "大盘震荡 · 重心持续上移",
         "short_label": "震荡慢牛",
-        "benchmark_desc": "剔除脉冲一日游电风扇股，锁定10日重心对数拟合度 R²≥0.72、低点持续抬升且残差斜率稳健的机构控盘标的",
-        "core_formula": "CoG_R²(10d) ≥ 0.72 且 10日剥离Beta累计残差 Σέ_i ≥ +5.0%, 零放量派发阴线",
+        "benchmark_desc": "严格只选强于大盘个股 · 锁定10日重心拟合度 R²≥0.72、低点持续抬升、RPS走强且零放量派发阴线的机构控盘慢牛",
+        "core_formula": "R_i > R_m & CoG_R²(10d) ≥ 0.72 & 10日累计纯残差 Σέ_i ≥ +5.0%",
     },
     "SURGE": {
         "code": "SURGE",
-        "label": "大盘大涨 · 启动前抢跑真先锋",
+        "label": "大盘大涨 · 启动前已抢跑",
         "short_label": "大涨先锋",
-        "benchmark_desc": "剔除高Beta纯跟风补涨股与借高潮兑现的潜伏盘，锁定启动前5日已具正残差Alpha且当日继续超额领涨的主线阵眼",
-        "core_formula": "Pre5d_ε ≥ +3.5% 且 当日纯残差 ε_i = R_i - β+·R_m ≥ +2.0%, CLV ≥ 0.70",
+        "benchmark_desc": "严格只选强于大盘个股 · 剥离高Beta被动普涨跟风，锁定启动前5日已具正残差抢跑且当日继续超额领涨的主线先锋",
+        "core_formula": "R_i > R_m & Pre5d_ε ≥ +3.5% & 当日纯残差 ε_i ≥ +2.0% & CLV ≥ 0.70",
     },
     "RALLY_DIVERGENCE": {
         "code": "RALLY_DIVERGENCE",
-        "label": "连续大涨 · 首次分歧缩量率先新高",
+        "label": "连续大涨 · 分歧后率先新高",
         "short_label": "连涨分歧",
-        "benchmark_desc": "剔除首阴天量断头铡与高位炸板股，锁定前期领涨、首次分歧回撤≤7.5%且缩量≤0.80x、调整后率先反包新高的二波龙头",
-        "core_formula": "MaxPullback_3d ≤ 7.5% 且 分歧缩量比 ≤ 0.80x, 率先突破20日新高 & ε_i > 0",
+        "benchmark_desc": "严格只选强于大盘个股 · 锁定首次分歧浅回撤(≤7.5%)明显缩量(≤0.80x)且调整后率先反包突破20日新高的二波龙头",
+        "core_formula": "R_i > R_m & MaxPullback_3d ≤ 7.5% & 分歧缩量比 ≤ 0.80x & 率先创20日新高",
     },
 }
 
 
 def shanghai_now() -> datetime:
     return datetime.now(SHANGHAI_TZ)
+
+
+def limit_up_cap_pct(thscode: str) -> float:
+    if thscode.startswith(("30", "68")):
+        return 19.45
+    if thscode.endswith(".BJ") or thscode.startswith(("8", "4", "9")):
+        return 28.80
+    return 9.62
 
 
 def trading_session_state(now: datetime | None = None) -> dict[str, Any]:
@@ -107,20 +122,15 @@ def trading_session_state(now: datetime | None = None) -> dict[str, Any]:
         }
 
     if morning_start <= t <= morning_end:
-        mins = (now.hour * 60 + now.minute) - (9 * 60 + 30)
-        mins = max(1, min(120, mins))
-        in_session = True
+        mins = max(1, min(120, (now.hour * 60 + now.minute) - (9 * 60 + 30)))
         phase = "INTRADAY_MORNING"
         phase_label = "盘中连续竞价(早盘) · 每30分钟更新"
     elif morning_end < t < afternoon_start:
         mins = 120
-        in_session = True
         phase = "MIDDAY_BREAK"
         phase_label = "午间休市 · 保持11:30截面"
     elif afternoon_start <= t <= afternoon_end:
-        mins = 120 + (now.hour * 60 + now.minute) - (13 * 60)
-        mins = max(121, min(240, mins))
-        in_session = True
+        mins = max(121, min(240, 120 + (now.hour * 60 + now.minute) - (13 * 60)))
         phase = "INTRADAY_AFTERNOON"
         phase_label = "盘中连续竞价(午盘) · 每30分钟更新"
     elif auction_start <= t < morning_start:
@@ -142,15 +152,12 @@ def trading_session_state(now: datetime | None = None) -> dict[str, Any]:
             "expected_vol_fraction": 1.0,
         }
 
-    # Empirical A-share intraday U-shaped cumulative turnover curve:
-    # First 30m (~22%), 60m (~37%), 120m (~56%), 180m (~75%), 240m (100%)
     u = mins / 240.0
-    vol_frac = 0.68 * u + 0.32 * math.pow(u, 0.58)
-    vol_frac = max(0.08, min(1.0, vol_frac))
+    vol_frac = max(0.08, min(1.0, 0.68 * u + 0.32 * math.pow(u, 0.58)))
     return {
         "phase": phase,
         "phase_label": phase_label,
-        "is_intraday": in_session,
+        "is_intraday": True,
         "cadence_label": "盘中每30分钟自动更新 (:00 / :30)",
         "elapsed_minutes": mins,
         "expected_vol_fraction": round(vol_frac, 4),
@@ -158,7 +165,7 @@ def trading_session_state(now: datetime | None = None) -> dict[str, Any]:
 
 
 def compute_ols_beta_and_residuals(df: pd.DataFrame) -> pd.DataFrame:
-    """Add 60-day C-vectorized OLS Market Beta, Downside Beta, Asymmetry Ratio, and Beta-stripped Residual Alpha."""
+    """Add 60-day OLS Dual-Beta, Residual Alpha, Market-Wide RPS (20/60/120), and Bottom-Volume factor."""
     if df.empty:
         return df
     out = df.copy()
@@ -168,6 +175,12 @@ def compute_ols_beta_and_residuals(df: pd.DataFrame) -> pd.DataFrame:
 
     def _roll_sum(col: str, win: int, min_p: int) -> pd.Series:
         return out.groupby("thscode")[col].rolling(win, min_periods=min_p).sum().reset_index(level=0, drop=True)
+
+    def _roll_min(col: str, win: int, min_p: int) -> pd.Series:
+        return out.groupby("thscode")[col].rolling(win, min_periods=min_p).min().reset_index(level=0, drop=True)
+
+    def _roll_max(col: str, win: int, min_p: int) -> pd.Series:
+        return out.groupby("thscode")[col].rolling(win, min_periods=min_p).max().reset_index(level=0, drop=True)
 
     g = out.groupby("thscode", group_keys=False)
     out["_ri1"] = g["ret_pct"].shift(1)
@@ -215,22 +228,25 @@ def compute_ols_beta_and_residuals(df: pd.DataFrame) -> pd.DataFrame:
     )
     board_med = out.groupby(["date", "board_group"])["ret_pct"].transform("median")
     out["sector_effect_pct"] = ((board_med - out["mkt_median_pct"]) * 0.55).round(3)
-
-    out["residual_alpha_pct"] = (
-        out["ret_pct"] - out["beta_contribution_pct"] - out["sector_effect_pct"]
-    ).round(3)
+    out["residual_alpha_pct"] = (out["ret_pct"] - out["beta_contribution_pct"] - out["sector_effect_pct"]).round(3)
 
     out["_res_lag1"] = out.groupby("thscode")["residual_alpha_pct"].shift(1)
     out["cum10_residual_pct"] = _roll_sum("residual_alpha_pct", 10, 5).round(2)
     out["pre5_residual_pct"] = _roll_sum("_res_lag1", 5, 3).round(2)
 
-    def _roll_min(col: str, win: int, min_p: int) -> pd.Series:
-        return out.groupby("thscode")[col].rolling(win, min_periods=min_p).min().reset_index(level=0, drop=True)
+    # Market-wide O'Neil RPS (20-day, 60-day, 120-day cross-sectional return percentile 0..99.9)
+    g2 = out.groupby("thscode", group_keys=False)
+    out["ret_20d_now"] = (out["close"] / g2["close"].shift(20) - 1.0) * 100.0
+    out["ret_60d_now"] = (out["close"] / g2["close"].shift(60) - 1.0) * 100.0
+    out["ret_120d_now"] = (out["close"] / g2["close"].shift(120) - 1.0) * 100.0
+    out["rps_20"] = (out.groupby("date")["ret_20d_now"].rank(pct=True) * 99.9).round(1)
+    out["rps_60"] = (out.groupby("date")["ret_60d_now"].rank(pct=True) * 99.9).round(1)
+    out["rps_120"] = (out.groupby("date")["ret_120d_now"].rank(pct=True) * 99.9).round(1)
 
-    def _roll_max(col: str, win: int, min_p: int) -> pd.Series:
-        return out.groupby("thscode")[col].rolling(win, min_periods=min_p).max().reset_index(level=0, drop=True)
+    out["ma10"] = _roll_mean("close", 10, 5)
+    out["ma20_slope"] = (out["ma20"] / g2["ma20"].shift(5).replace(0, np.nan)) - 1.0
 
-    out["_close_lag1"] = out.groupby("thscode")["close"].shift(1)
+    out["_close_lag1"] = g2["close"].shift(1)
     out["_min_close_5d"] = _roll_min("_close_lag1", 5, 2)
     out["_low120"] = _roll_min("low", 120, 40)
     out["_high120"] = _roll_max("high", 120, 40)
@@ -238,21 +254,14 @@ def compute_ols_beta_and_residuals(df: pd.DataFrame) -> pd.DataFrame:
 
     span120 = (out["_high120"] - out["_low120"]).replace(0, np.nan)
     out["base_pos_120"] = ((out["_min_close_5d"] - out["_low120"]) / span120).clip(0.0, 1.0)
-    out["dist_from_low60_pct"] = (
-        (out["_min_close_5d"] / out["_low60"].replace(0, np.nan) - 1.0) * 100.0
-    ).clip(lower=0.0)
+    out["dist_from_low60_pct"] = ((out["_min_close_5d"] / out["_low60"].replace(0, np.nan) - 1.0) * 100.0).clip(lower=0.0)
 
-    # Genuine Bottom Volume Expansion (真·底部放量):
-    # Active volume expansion (>=1.50x 20d base) + positive strong close (CLV>=0.55) + unextended low launch base
     out["is_bottom_volume"] = (
         (out["vol_ratio"].fillna(0) >= 1.50)
         & (out["ret_pct"].fillna(0) > 0.0)
         & (out["clv"].fillna(0) >= 0.55)
         & (out["ret20_pre_pct"].fillna(99.0) <= 16.0)
-        & (
-            (out["base_pos_120"].fillna(1.0) <= 0.48)
-            | (out["dist_from_low60_pct"].fillna(99.0) <= 22.0)
-        )
+        & ((out["base_pos_120"].fillna(1.0) <= 0.48) | (out["dist_from_low60_pct"].fillna(99.0) <= 22.0))
     )
     return out
 
@@ -297,19 +306,10 @@ def extract_kline_and_unfilled_gaps(
         for k in range(start_k, n):
             prev_hi = float(bars.loc[k - 1, "high"])
             cur_lo = float(bars.loc[k, "low"])
-            if (
-                prev_hi > 0
-                and cur_lo > prev_hi
-                and (cur_lo - prev_hi) / prev_hi >= 0.0015
-                and (cur_lo - prev_hi) >= 0.01
-            ):
+            if prev_hi > 0 and cur_lo > prev_hi and (cur_lo - prev_hi) / prev_hi >= 0.0015 and (cur_lo - prev_hi) >= 0.01:
                 sub_min_lo = float(bars.loc[k + 1 :, "low"].min()) if (k + 1 < n) else cur_lo
                 eff_top = min(cur_lo, sub_min_lo)
-                if (
-                    eff_top > prev_hi
-                    and (eff_top - prev_hi) / prev_hi >= 0.0012
-                    and (eff_top - prev_hi) >= 0.01
-                ):
+                if eff_top > prev_hi and (eff_top - prev_hi) / prev_hi >= 0.0012 and (eff_top - prev_hi) >= 0.01:
                     days_ago = (n - 1) - k
                     is_today = days_ago == 0
                     intact = sub_min_lo >= (cur_lo - 1e-6)
@@ -337,21 +337,11 @@ def extract_kline_and_unfilled_gaps(
         latest_g = gaps[-1]
         if has_today:
             badge_label = "当日跳空缺口"
-            prefix = (
-                f"当日跳空未补 [{latest_g['gap_bottom']:.2f}~{latest_g['gap_top']:.2f}] "
-                f"(+{latest_g['gap_pct']:.2f}%)"
-            )
+            prefix = f"当日跳空未补 [{latest_g['gap_bottom']:.2f}~{latest_g['gap_top']:.2f}] (+{latest_g['gap_pct']:.2f}%)"
         else:
-            badge_label = (
-                f"{latest_g['days_ago']}日前未补缺口"
-                if latest_g["days_ago"] <= 5
-                else "20日未补缺口"
-            )
+            badge_label = f"{latest_g['days_ago']}日前未补缺口" if latest_g["days_ago"] <= 5 else "20日未补缺口"
             st_txt = "完全未补" if latest_g["intact"] else "回踩未补完"
-            prefix = (
-                f"{latest_g['date']} 跳空{st_txt} "
-                f"[{latest_g['gap_bottom']:.2f}~{latest_g['gap_top']:.2f}]"
-            )
+            prefix = f"{latest_g['date']} 跳空{st_txt} [{latest_g['gap_bottom']:.2f}~{latest_g['gap_top']:.2f}]"
         suffix = f" · 20日内共{len(gaps)}个未补缺口" if len(gaps) > 1 else ""
         gap_note = prefix + suffix
 
@@ -426,75 +416,8 @@ def _load_symbol_names(market_db_path: Path, special_db_path: Path) -> dict[str,
     return names
 
 
-def _build_rejected_traps(day_df: pd.DataFrame, regime: str, selected_codes: set[str], name_map: dict[str, str]) -> list[dict[str, Any]]:
-    """Identify deceptive stocks that look strong on raw return but fail after stripping Beta & traps."""
-    pool = day_df[~day_df["thscode"].isin(selected_codes)].copy()
-    if pool.empty:
-        return []
-
-    traps: list[dict[str, Any]] = []
-    # 1. Low-Beta defensive illusion (mostly in CRASH/CHOP)
-    low_beta = pool[(pool["alpha_pct"] >= 2.0) & (pool["upside_beta"] < 0.75)].sort_values("alpha_pct", ascending=False)
-    for _, r in low_beta.head(3).iterrows():
-        traps.append(_format_trap_row(r, name_map, "低Beta避险假抗跌", f"表面跑赢大盘 +{r['alpha_pct']:.1f}%，但上行弹性 β+={r['upside_beta']:.2f} (<0.85)，大盘转强时资金易抽离滞涨"))
-
-    # 2. High-Beta zero-alpha passenger (mostly in SURGE/RALLY)
-    high_beta = pool[(pool["ret_pct"] >= 2.8) & (pool["residual_alpha_pct"] <= 0.4)].sort_values("ret_pct", ascending=False)
-    for _, r in high_beta.head(3).iterrows():
-        traps.append(_format_trap_row(r, name_map, "高Beta纯跟风无Alpha", f"原始涨幅 +{r['ret_pct']:.1f}%，剥离 β={r['ols_beta']:.2f} 大盘水位后纯残差 ε={r['residual_alpha_pct']:+.2f}%，属被动随波逐流"))
-
-    # 3. Low-R^2 pulse / churning upper-shadow / over-extended trap
-    pulse = pool[
-        ((pool["ret10_pct"] >= 6.0) & (pool["cog_r2_10"].fillna(1.0) < 0.42))
-        | ((pool["ret_pct"] > 0) & (pool["clv"] < 0.38) & (pool["vol_ratio"] > 2.6))
-        | (pool["adv20_pre"] < 1.0e8)
-    ].sort_values("ret_pct", ascending=False)
-    for _, r in pulse.head(3).iterrows():
-        if r["adv20_pre"] < 1.0e8:
-            reason_tag = "冷门控盘流动性不足"
-            detail = f"20日均额仅 {r['adv20_pre']/1e8:.2f}亿 (<1.5亿门槛)，缺乏机构承接容量"
-        elif pd.notna(r.get("cog_r2_10")) and r["cog_r2_10"] < 0.42:
-            reason_tag = "脉冲电风扇低持续性"
-            detail = f"10日重心拟合度 R²={r['cog_r2_10']:.2f} (<0.72)，单日脉冲后阴跌漏气"
-        else:
-            reason_tag = "放量冲高回落派发嫌疑"
-            detail = f"量比 {r['vol_ratio']:.2f}x 但收盘位置 CLV={r['clv']:.2f} (<0.60)，上影线抛压沉重"
-        traps.append(_format_trap_row(r, name_map, reason_tag, detail))
-
-    seen = set()
-    deduped = []
-    for t in traps:
-        if t["thscode"] not in seen:
-            seen.add(t["thscode"])
-            deduped.append(t)
-    return deduped[:8]
-
-
-def _format_trap_row(r: pd.Series, name_map: dict[str, str], trap_type: str, reason: str) -> dict[str, Any]:
-    code = str(r["thscode"])
-    return {
-        "thscode": code,
-        "name": r.get("name") if pd.notna(r.get("name")) else name_map.get(code, code),
-        "board_group": str(r.get("board_group", "")),
-        "ret_pct": round(float(r["ret_pct"]), 2),
-        "ols_beta": round(float(r["ols_beta"]), 2),
-        "upside_beta": round(float(r["upside_beta"]), 2),
-        "beta_contribution_pct": round(float(r["beta_contribution_pct"]), 2),
-        "sector_effect_pct": round(float(r["sector_effect_pct"]), 2),
-        "residual_alpha_pct": round(float(r["residual_alpha_pct"]), 2),
-        "trap_type": trap_type,
-        "reject_reason": reason,
-    }
-
-
 def screen_bottom_ignition_track(day_df: pd.DataFrame, regime: str) -> pd.DataFrame:
-    """Track B: Bottom-Reversal Institutional Volume Ignition (底部爆量逆势起爆通道).
-
-    Captures genuine multi-month bottom reversals (base_pos_120 <= 0.25, dist_from_low60 <= 15%)
-    where >=3.0e8 yuan institutional turnover (2.0x..6.5x quiet bottom base) breaks decisively
-    above MA20 with high CLV (>=0.72), exempting them from right-side MA20>=MA60, dd_from_high60<=15%,
-    vol_ratio<=2.8x, and dormant-period historical beta+ thresholds while rejecting passive low-vol utilities.
-    """
+    """Track B: Bottom-Reversal Institutional Volume Ignition (底部爆量逆势起爆通道)."""
     if day_df is None or day_df.empty:
         return pd.DataFrame()
     min_alpha = 5.0 if regime == "CRASH" else 3.5
@@ -524,13 +447,508 @@ def screen_bottom_ignition_track(day_df: pd.DataFrame, regime: str) -> pd.DataFr
     return tb
 
 
+def _screen_buyable_immediate_upside_pool(
+    day_df: pd.DataFrame,
+    feat_up_to_day: pd.DataFrame,
+    special_db_path: Path,
+    top_n: int = 10,
+    *,
+    mode: str = "t1_featured",
+) -> tuple[pd.DataFrame, dict[str, dict[str, Any]]]:
+    """Select 100%-tradable stocks with highest immediate T+1 & multi-day sustained upside (anti-climax launchpad model)."""
+    if day_df.empty:
+        return pd.DataFrame(), {}
+
+    mkt_med = float(day_df["mkt_median_pct"].iloc[0])
+    mkt_mean = float(day_df["mkt_mean_pct"].iloc[0])
+    bench = max(mkt_med, mkt_mean)
+    caps = day_df["thscode"].astype(str).map(limit_up_cap_pct)
+    ma10_col = day_df["ma10"] if "ma10" in day_df.columns else day_df["ma20"]
+    slope_col = day_df["ma20_slope"].fillna(0.0) if "ma20_slope" in day_df.columns else pd.Series(0.0, index=day_df.index)
+
+    if mode == "intraday":
+        # Intraday Top 5 most buyable right now: strong breakout or bottom-ignition before limit-up seal
+        cond = (
+            (day_df["ret_pct"] > max(bench + 1.2, 0.8))
+            & (day_df["ret_pct"] <= 7.8)
+            & (day_df["ret_pct"] < caps - 0.50)
+            & (day_df["residual_alpha_pct"].fillna(0.0) >= 1.2)
+            & (day_df["clv"].fillna(0.0) >= 0.78)
+            & (day_df["close"] >= ma10_col)
+            & (day_df["close"] >= day_df["ma20"])
+            & (day_df["adv20_pre"].fillna(0.0) >= 2.0e8)
+            & (day_df["turnover"].fillna(0.0) >= 2.0e8)
+            & (day_df["vol_ratio"].fillna(0.0).between(1.10, 4.50))
+            & (day_df["ret20_pre_pct"].fillna(0.0).between(-6.0, 18.0))
+            & (day_df["downside_beta"].fillna(1.0) <= 1.20)
+            & (
+                (day_df["rps_60"].fillna(50.0) >= 75.0)
+                | (day_df["rps_20"].fillna(50.0) >= 80.0)
+                | (day_df["is_bottom_volume"].fillna(False))
+            )
+        )
+    else:
+        # T-1 Featured Top 10: Anti-climax institutional trend-launchpad (empirically maximizes T+1 & 3d continuation)
+        cond = (
+            (day_df["ret_pct"] > max(bench + 0.8, 0.5))
+            & (day_df["ret_pct"] <= 6.2)  # Reject overextended +7~9.8% climax spikes prone to T+1 profit-taking
+            & (day_df["ret_pct"] < caps - 0.50)
+            & (day_df["residual_alpha_pct"].fillna(0.0) >= 0.8)
+            & (day_df["cum10_residual_pct"].fillna(0.0) >= 2.5)
+            & (day_df["clv"].fillna(0.0) >= 0.75)
+            & (day_df["close"] >= ma10_col)
+            & (ma10_col >= day_df["ma20"] * 0.995)
+            & (slope_col >= 0.0)
+            & (day_df["adv20_pre"].fillna(0.0) >= 2.2e8)
+            & (day_df["vol_ratio"].fillna(0.0).between(1.05, 2.65))
+            & (day_df["ret20_pre_pct"].fillna(0.0).between(-3.0, 16.5))
+            & (day_df["downside_beta"].fillna(1.0) <= 1.15)
+            & (day_df["rps_60"].fillna(50.0) >= 72.0)
+        )
+
+    cand = day_df[cond].copy()
+    if len(cand) < top_n:
+        cond_fb = (
+            (day_df["ret_pct"] > max(bench + 0.6, 0.3))
+            & (day_df["ret_pct"] <= (7.8 if mode == "intraday" else 7.0))
+            & (day_df["ret_pct"] < caps - 0.45)
+            & (day_df["residual_alpha_pct"].fillna(0.0) >= 0.6)
+            & (day_df["clv"].fillna(0.0) >= 0.68)
+            & (day_df["close"] >= day_df["ma20"])
+            & (day_df["adv20_pre"].fillna(0.0) >= 1.6e8)
+            & (day_df["vol_ratio"].fillna(0.0).between(0.95, 3.5))
+            & (day_df["ret20_pre_pct"].fillna(0.0).between(-6.0, 20.0))
+        )
+        cand = day_df[cond_fb].copy()
+    if cand.empty:
+        return pd.DataFrame(), {}
+
+    d_str = str(pd.to_datetime(day_df["date"].iloc[0]).date())
+    sweet_target = 4.0 if mode == "intraday" else 3.2
+    cand["leader_score"] = (
+        cand["clv"] * 28.0
+        + cand["cog_r2_10"].fillna(0.55) * 22.0
+        + cand["asymmetry_ratio"].clip(0.8, 2.5) * 10.0
+        + cand["rps_60"].fillna(50.0) * 0.22
+        + cand["cum10_residual_pct"].fillna(0.0).clip(0, 12) * 1.4
+        + np.where(cand["is_bottom_volume"].fillna(False), 5.5, 0.0)
+        - (cand["ret_pct"] - sweet_target).abs() * 2.2
+        - cand["downside_beta"].fillna(1.0).clip(0.4, 1.5) * 8.0
+    ).round(2)
+    cand = rs.enrich_with_special_db(cand, d_str, special_db_path)
+    if cand.empty:
+        return pd.DataFrame(), {}
+
+    cand = cand.sort_values("leader_score", ascending=False).head(max(top_n * 3, 30)).copy()
+    c_codes = set(cand["thscode"].astype(str))
+    c_hist = feat_up_to_day[feat_up_to_day["thscode"].isin(c_codes)].sort_values(["thscode", "date"])
+    gap_map: dict[str, dict[str, Any]] = {
+        str(cd): extract_kline_and_unfilled_gaps(grp) for cd, grp in c_hist.groupby("thscode")
+    }
+    gap_pts = cand["thscode"].astype(str).map(
+        lambda c: 4.5 if gap_map.get(c, {}).get("has_today_gap") else (3.0 if gap_map.get(c, {}).get("has_unfilled_gap") else 0.0)
+    )
+    cand["final_alpha_score"] = (cand["leader_score"] + gap_pts).round(2)
+    cand = cand.sort_values("final_alpha_score", ascending=False).head(top_n).copy()
+    cand["is_bottom_ignition"] = (
+        cand["is_bottom_volume"].fillna(False)
+        & (cand["base_pos_120"].fillna(1.0) <= 0.25)
+        & (cand["vol_ratio"].fillna(0.0) >= 2.0)
+    )
+    return cand, gap_map
+
+
+def _serialize_stock_item(
+    rank_idx: int,
+    r: pd.Series,
+    name_map: dict[str, str],
+    g_info: dict[str, Any],
+    board_maps: dict[str, Any],
+    board_stats: dict[str, dict[str, Any]],
+    fin_map: dict[str, dict[str, Any]],
+    eps_map: dict[str, dict[str, Any]],
+    raw_px_map: dict[str, float],
+    cat_map: dict[str, dict[str, Any]],
+    mkt_ret_pct: float,
+    extra_fields: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    code = str(r["thscode"])
+    is_ign = bool(r.get("is_bottom_ignition", False))
+    is_bvol = bool(r.get("is_bottom_volume", False)) or is_ign
+    vr_val = round(float(r["vol_ratio"]), 2) if pd.notna(r.get("vol_ratio")) else 1.0
+    turn_yi = round(float(r.get("turnover", 0.0)) / 1e8, 2) if pd.notna(r.get("turnover")) else 0.0
+    bvol_note = None
+    if is_bvol:
+        d60 = round(float(r["dist_from_low60_pct"]), 1) if pd.notna(r.get("dist_from_low60_pct")) else 0.0
+        b120 = int(round(float(r["base_pos_120"]) * 100)) if pd.notna(r.get("base_pos_120")) else 0
+        if is_ign:
+            bvol_note = f"底部爆量起爆通道 · 半年分位 {b120}% · 距60日底 +{d60}% · 爆量 {vr_val}x ({turn_yi}亿)"
+        else:
+            bvol_note = f"距60日底 +{d60}% · 半年分位 {b120}% · 放量 {vr_val}x"
+
+    sec_info = ep.resolve_stock_ths_sector(code, board_maps, board_stats, fallback_board=str(r.get("board_group", "")))
+    fin_info = fin_map.get(code) or {}
+    pe_info = ep.compute_forward_pe_fields(raw_px_map.get(code) or float(r["close"]), eps_map.get(code))
+    cat_info = cat_map.get(code) or {}
+
+    rps20 = round(float(r["rps_20"]), 1) if pd.notna(r.get("rps_20")) else 50.0
+    rps60 = round(float(r["rps_60"]), 1) if pd.notna(r.get("rps_60")) else 50.0
+    rps120 = round(float(r["rps_120"]), 1) if pd.notna(r.get("rps_120")) else 50.0
+
+    item: dict[str, Any] = {
+        "rank": rank_idx,
+        "thscode": code,
+        "name": name_map.get(code, code),
+        "board_group": str(r.get("board_group", "")),
+        "ths_sector_label": sec_info["ths_sector_label"],
+        "ths_industry": sec_info["ths_industry"],
+        "ths_concepts": sec_info["ths_concepts"],
+        "best_board_name": sec_info["best_board_name"],
+        "best_board_ret_pct": sec_info["best_board_ret_pct"],
+        "close": round(float(r["close"]), 2),
+        "ret_pct": round(float(r["ret_pct"]), 2),
+        "ols_beta": round(float(r["ols_beta"]), 2),
+        "upside_beta": round(float(r["upside_beta"]), 2),
+        "downside_beta": round(float(r["downside_beta"]), 2),
+        "asymmetry_ratio": round(float(r["asymmetry_ratio"]), 2),
+        "beta_contribution_pct": round(float(r["beta_contribution_pct"]), 2),
+        "sector_effect_pct": round(float(r["sector_effect_pct"]), 2),
+        "residual_alpha_pct": round(float(r["residual_alpha_pct"]), 2),
+        "cum10_residual_pct": round(float(r["cum10_residual_pct"]), 2) if pd.notna(r.get("cum10_residual_pct")) else 0.0,
+        "pre5_residual_pct": round(float(r["pre5_residual_pct"]), 2) if pd.notna(r.get("pre5_residual_pct")) else 0.0,
+        "rps_20": rps20,
+        "rps_60": rps60,
+        "rps_120": rps120,
+        "clv": round(float(r["clv"]), 2),
+        "vol_ratio": vr_val,
+        "turnover_yi": turn_yi,
+        "adv20_yi": round(float(r["adv20_pre"]) / 1e8, 2) if pd.notna(r.get("adv20_pre")) else 0.0,
+        "cog_r2_10": round(float(r["cog_r2_10"]), 2) if pd.notna(r.get("cog_r2_10")) else None,
+        "max_pullback3_pct": round(float(r["max_pullback3_pct"]), 2) if pd.notna(r.get("max_pullback3_pct")) else None,
+        "div_vol_shrink_ratio": round(float(r["div_vol_shrink_ratio"]), 2) if pd.notna(r.get("div_vol_shrink_ratio")) else None,
+        "org_net_yi": cat_info.get("org_net_yi") if cat_info.get("org_net_yi") is not None else (round(float(r["org_net_value"]) / 1e8, 2) if pd.notna(r.get("org_net_value")) else None),
+        "hot_rank": int(r["hot_rank"]) if pd.notna(r.get("hot_rank")) else None,
+        "fin_report": fin_info.get("report_label") or "最新季",
+        "rev_yoy_pct": fin_info.get("rev_yoy_pct"),
+        "rev_qoq_pct": fin_info.get("rev_qoq_pct"),
+        "deduct_yoy_pct": fin_info.get("deduct_yoy_pct"),
+        "deduct_qoq_pct": fin_info.get("deduct_qoq_pct"),
+        "pe_2027e": pe_info.get("pe_2027e"),
+        "pe_2028e": pe_info.get("pe_2028e"),
+        "pe_org_cnt": pe_info.get("pe_org_cnt", 0),
+        "is_bottom_volume": is_bvol,
+        "is_bottom_ignition": is_ign,
+        "bottom_vol_note": bvol_note,
+        "has_unfilled_gap": g_info["has_unfilled_gap"],
+        "has_today_gap": g_info["has_today_gap"],
+        "gap_count_20d": g_info["gap_count_20d"],
+        "gap_badge_label": g_info["gap_badge_label"],
+        "gap_note": g_info["gap_note"],
+        "unfilled_gaps_20d": g_info["unfilled_gaps_20d"],
+        "kline_25d": g_info["kline_25d"],
+        "score": round(float(r.get("final_alpha_score", r.get("leader_score", 80.0))), 1),
+    }
+    item["core_resilience_reason"] = ep.synthesize_core_resilience_reason(
+        item, sec_info, fin_info, pe_info, cat_info, mkt_ret_pct
+    )
+    if extra_fields:
+        item.update(extra_fields)
+    return item
+
+
+def _update_intraday_top5_cumulative(
+    cache_dir: Path,
+    trade_date_str: str,
+    live_top5_items: list[dict[str, Any]],
+    latest_day_lookup: dict[str, pd.Series],
+    is_intraday: bool,
+) -> dict[str, Any]:
+    """Maintain today's Top 5 most buyable stocks and cumulatively append new Top-5 entrants across 30-min updates."""
+    state_file = cache_dir / "intraday_picks_state.json"
+    now_hhmm = shanghai_now().strftime("%H:%M")
+    slot_tag = now_hhmm if is_intraday else "收盘定格"
+
+    saved_date = ""
+    saved_entries: list[dict[str, Any]] = []
+    if state_file.exists():
+        try:
+            doc = json.loads(state_file.read_text(encoding="utf-8"))
+            saved_date = str(doc.get("trade_date") or "")
+            saved_entries = doc.get("entries") or []
+        except Exception:
+            saved_entries = []
+
+    if saved_date != trade_date_str:
+        saved_entries = []
+
+    live_top5_codes = {x["thscode"] for x in live_top5_items}
+    live_by_code = {x["thscode"]: x for x in live_top5_items}
+    existing_by_code = {x["thscode"]: x for x in saved_entries if x.get("thscode")}
+
+    updated_entries: list[dict[str, Any]] = []
+    is_first_init = len(existing_by_code) == 0
+
+    # 1. Refresh existing entries from earlier 30m slots today
+    for code, old_ent in existing_by_code.items():
+        entry_px = float(old_ent.get("entry_price") or old_ent.get("close") or 0.0)
+        added_slot = str(old_ent.get("added_slot") or "09:34 首发")
+        is_init = bool(old_ent.get("is_initial_top5", True))
+        if code in live_by_code:
+            base = dict(live_by_code[code])
+        else:
+            row_now = latest_day_lookup.get(code)
+            base = dict(old_ent)
+            if row_now is not None:
+                base["close"] = round(float(row_now["close"]), 2)
+                base["ret_pct"] = round(float(row_now["ret_pct"]), 2)
+        cur_px = float(base.get("close") or entry_px)
+        since_pct = round(((cur_px / entry_px) - 1.0) * 100.0, 2) if entry_px > 0 else 0.0
+        base.update(
+            {
+                "entry_price": round(entry_px, 2),
+                "since_entry_pct": since_pct,
+                "added_slot": added_slot,
+                "is_initial_top5": is_init,
+                "is_current_top5": code in live_top5_codes,
+                "is_newly_added": not is_init,
+            }
+        )
+        updated_entries.append(base)
+
+    # 2. Append any brand-new Top 5 stocks discovered on this 30-min update
+    newly_added_count = 0
+    for item in live_top5_items:
+        code = item["thscode"]
+        if code not in existing_by_code:
+            ent = dict(item)
+            px = float(ent["close"])
+            ent.update(
+                {
+                    "entry_price": round(px, 2),
+                    "since_entry_pct": 0.0,
+                    "added_slot": f"{slot_tag} 首发Top5" if is_first_init else f"{now_hhmm} 新增必买",
+                    "is_initial_top5": is_first_init,
+                    "is_current_top5": True,
+                    "is_newly_added": not is_first_init,
+                }
+            )
+            updated_entries.append(ent)
+            if not is_first_init:
+                newly_added_count += 1
+
+    # Order: current active Top 5 first (by score desc), followed by earlier intraday additions (by score desc)
+    updated_entries.sort(key=lambda x: (1 if x.get("is_current_top5") else 0, float(x.get("score", 0))), reverse=True)
+    for idx, ent in enumerate(updated_entries, start=1):
+        ent["rank"] = idx
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(
+        json.dumps(
+            {
+                "trade_date": trade_date_str,
+                "updated_at": shanghai_now().strftime("%Y-%m-%d %H:%M:%S CST"),
+                "entries": updated_entries,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    return {
+        "trade_date": trade_date_str,
+        "current_top5_count": min(5, len(live_top5_items)),
+        "total_cumulative_count": len(updated_entries),
+        "newly_added_count": newly_added_count,
+        "items": updated_entries,
+    }
+
+
+def _build_and_persist_featured_top10_archives(
+    cache_dir: Path,
+    feat: pd.DataFrame,
+    sorted_trade_dates: list[pd.Timestamp],
+    special_db_path: Path,
+    name_map: dict[str, str],
+    st_codes: set[str],
+    board_maps: dict[str, Any],
+    fin_map_getter: Any,
+    eps_map: dict[str, dict[str, Any]],
+    raw_px_map: dict[str, float],
+) -> dict[str, dict[str, Any]]:
+    """Build & persist 今日精选(10), 昨日精选(10), 前日精选(10), each selected strictly from its previous trading day (D_{k-1})."""
+    archive_file = cache_dir / "featured_top10_archive.json"
+    saved_archive: dict[str, dict[str, Any]] = {}
+    if archive_file.exists():
+        try:
+            loaded = json.loads(archive_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                saved_archive = loaded
+        except Exception:
+            saved_archive = {}
+
+    if len(sorted_trade_dates) < 4:
+        return {"today": {"items": []}, "yesterday": {"items": []}, "day_before": {"items": []}}
+
+    end_dt = sorted_trade_dates[-1]
+    latest_df = feat[feat["date"] == end_dt].set_index("thscode")
+
+    # Target slots: today = D[-1] (selected from D[-2]), yesterday = D[-2] (from D[-3]), day_before = D[-3] (from D[-4])
+    slot_defs = [
+        ("today", "今日精选", sorted_trade_dates[-1], sorted_trade_dates[-2]),
+        ("yesterday", "昨日精选", sorted_trade_dates[-2], sorted_trade_dates[-3]),
+        ("day_before", "前日精选", sorted_trade_dates[-3], sorted_trade_dates[-4]),
+    ]
+
+    result_buckets: dict[str, dict[str, Any]] = {}
+    archive_dirty = False
+
+    for slot_key, slot_title, target_dt, basis_dt in slot_defs:
+        target_d_str = str(pd.to_datetime(target_dt).date())
+        basis_d_str = str(pd.to_datetime(basis_dt).date())
+
+        # Check if target_d_str was already permanently archived with schema_ver==2 (preserve yesterday/day_before picks!)
+        archived_entry = saved_archive.get(target_d_str)
+        if (
+            archived_entry
+            and archived_entry.get("schema_ver") == 2
+            and isinstance(archived_entry.get("picks"), list)
+            and len(archived_entry["picks"]) >= 5
+        ):
+            pick_records = archived_entry["picks"]
+        else:
+            # Select Top 10 strictly using data up through basis_dt (previous trading day!) — ZERO future leakage
+            basis_day_df = feat[feat["date"] == basis_dt].copy()
+            basis_day_df["stock_name"] = basis_day_df["thscode"].map(lambda c: name_map.get(str(c), str(c)))
+            basis_non_st = basis_day_df[
+                ~basis_day_df.apply(lambda r: ep.is_st_or_delisting(str(r["thscode"]), str(r["stock_name"]), st_codes), axis=1)
+            ].copy()
+            feat_up_to_basis = feat[feat["date"] <= basis_dt]
+            picked_10, _ = _screen_buyable_immediate_upside_pool(
+                basis_non_st, feat_up_to_basis, special_db_path, top_n=10, mode="t1_featured"
+            )
+            pick_records = [
+                {
+                    "thscode": str(r["thscode"]),
+                    "entry_ref_close": round(float(r["close"]), 2),
+                    "basis_ret_pct": round(float(r["ret_pct"]), 2),
+                    "basis_score": round(float(r["final_alpha_score"]), 1),
+                }
+                for _, r in picked_10.iterrows()
+            ]
+            saved_archive[target_d_str] = {
+                "schema_ver": 2,
+                "target_date": target_d_str,
+                "basis_date": basis_d_str,
+                "picks": pick_records,
+            }
+            archive_dirty = True
+
+        p_codes = [p["thscode"] for p in pick_records if not ep.is_st_or_delisting(p["thscode"], name_map.get(p["thscode"]), st_codes)]
+        fin_sub = fin_map_getter(p_codes)
+
+        basis_full_day = feat[feat["date"] == basis_dt]
+        basis_slice = basis_full_day[basis_full_day["thscode"].isin(p_codes)].set_index("thscode")
+        target_slice = feat[(feat["date"] == target_dt) & (feat["thscode"].isin(p_codes))].set_index("thscode")
+        forward_slice = feat[(feat["date"] >= target_dt) & (feat["date"] <= end_dt) & (feat["thscode"].isin(p_codes))]
+        max_high_by_code = forward_slice.groupby("thscode")["high"].max().to_dict() if not forward_slice.empty else {}
+
+        # Compute board stats on basis_dt (T-1 selection day) so core_resilience_reason accurately explains T-1 selection
+        basis_ret_map = {str(c): float(v) for c, v in basis_full_day.set_index("thscode")["ret_pct"].dropna().to_dict().items()}
+        basis_b_stats = ep.compute_board_daily_returns(board_maps, basis_ret_map)
+        cats = ep.load_special_catalysts(special_db_path, basis_d_str)
+        mkt_med_basis = float(basis_full_day["mkt_median_pct"].iloc[0]) if not basis_full_day.empty else 0.0
+
+        items_out: list[dict[str, Any]] = []
+        for rk, rec in enumerate(pick_records, start=1):
+            cd = rec["thscode"]
+            if ep.is_st_or_delisting(cd, name_map.get(cd), st_codes):
+                continue
+            basis_row = basis_slice.loc[cd] if cd in basis_slice.index else (latest_df.loc[cd] if cd in latest_df.index else None)
+            if basis_row is None:
+                continue
+            if isinstance(basis_row, pd.DataFrame):
+                basis_row = basis_row.iloc[-1]
+            row_series = basis_row.copy()
+            row_series["thscode"] = cd
+            row_series["final_alpha_score"] = rec.get("basis_score", 88.0)
+
+            hist_grp = feat[(feat["date"] <= end_dt) & (feat["thscode"] == cd)].sort_values("date")
+            g_info = extract_kline_and_unfilled_gaps(hist_grp)
+
+            entry_px = float(rec["entry_ref_close"])
+            latest_row = latest_df.loc[cd] if cd in latest_df.index else None
+            if isinstance(latest_row, pd.DataFrame):
+                latest_row = latest_row.iloc[-1]
+            cur_px = float(latest_row["close"]) if latest_row is not None else entry_px
+            today_ret = float(latest_row["ret_pct"]) if latest_row is not None else 0.0
+            day1_ret = float(target_slice.loc[cd]["ret_pct"]) if cd in target_slice.index else 0.0
+            max_hi = float(max_high_by_code.get(cd, cur_px))
+            max_gain_pct = round(((max_hi / entry_px) - 1.0) * 100.0, 2) if entry_px > 0 else 0.0
+            cum_hold_pct = round(((cur_px / entry_px) - 1.0) * 100.0, 2) if entry_px > 0 else 0.0
+
+            extra = {
+                "close": round(cur_px, 2),
+                "ret_pct": round(today_ret, 2),
+                "target_date": target_d_str,
+                "basis_date": basis_d_str,
+                "entry_ref_close": round(entry_px, 2),
+                "basis_ret_pct": round(float(rec.get("basis_ret_pct", 0.0)), 2),
+                "day1_ret_pct": round(day1_ret, 2),
+                "max_gain_pct": max_gain_pct,
+                "hold_cum_pct": cum_hold_pct,
+            }
+            items_out.append(
+                _serialize_stock_item(
+                    rk,
+                    row_series,
+                    name_map,
+                    g_info,
+                    board_maps,
+                    basis_b_stats,
+                    fin_sub,
+                    eps_map,
+                    raw_px_map,
+                    cats,
+                    mkt_med_basis,
+                    extra_fields=extra,
+                )
+            )
+
+        avg_cum = round(sum(x["hold_cum_pct"] for x in items_out) / len(items_out), 2) if items_out else 0.0
+        avg_max = round(sum(x["max_gain_pct"] for x in items_out) / len(items_out), 2) if items_out else 0.0
+        avg_day1 = round(sum(x["day1_ret_pct"] for x in items_out) / len(items_out), 2) if items_out else 0.0
+        win_cnt = sum(1 for x in items_out if x["max_gain_pct"] > 0)
+        result_buckets[slot_key] = {
+            "slot_key": slot_key,
+            "title": slot_title,
+            "target_date": target_d_str,
+            "basis_date": basis_d_str,
+            "avg_day1_ret_pct": avg_day1,
+            "avg_hold_cum_pct": avg_cum,
+            "avg_max_gain_pct": avg_max,
+            "positive_max_count": win_cnt,
+            "total_count": len(items_out),
+            "items": items_out,
+        }
+
+    if archive_dirty:
+        # Keep rolling 15 trading days in archive
+        recent_keys = sorted(saved_archive.keys())[-15:]
+        trimmed = {k: saved_archive[k] for k in recent_keys}
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        archive_file.write_text(json.dumps(trimmed, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    return result_buckets
+
+
 def build_live_payload_from_duckdb(
     market_db_path: Path = DEFAULT_MARKET_DB,
     special_db_path: Path = DEFAULT_SPECIAL_DB,
     *,
-     overlay_live_snapshot: bool = False,
+    overlay_live_snapshot: bool = False,
+    cache_dir: Path | None = None,
 ) -> dict[str, Any] | None:
-    """Compute all 4 regimes' Beta-stripped leaders & traps from local DuckDB (+ optional intraday snapshot)."""
+    """Compute 4-Regime Stronger-Than-Market pools + Intraday Top 5 (30m cumulative) + Featured/Yesterday/DayBefore Top 10."""
     if not market_db_path.exists():
         return None
     con = duckdb.connect(str(market_db_path), read_only=True)
@@ -541,16 +959,19 @@ def build_live_payload_from_duckdb(
     if not cnt or max_d is None:
         return None
 
+    active_cache_dir = cache_dir or (market_db_path.parent / "cache" if not DEFAULT_CACHE_DIR.exists() else DEFAULT_CACHE_DIR)
+    active_cache_dir.mkdir(parents=True, exist_ok=True)
+
     end_dt = pd.to_datetime(max_d)
-    start_str = str((end_dt - pd.Timedelta(days=240)).date())
+    start_str = str((end_dt - pd.Timedelta(days=245)).date())
     panel = rs.load_panel_from_marketdb(market_db_path, start_str, str(end_dt.date()))
     if panel.empty:
         return None
 
     session = trading_session_state()
     update_kind = "POST_CLOSE_DAILY"
+    live_raw_prices: dict[str, float] = {}
 
-    # If intraday 30-min refresh is requested and API key is active, overlay today's real-time snapshot bar
     if overlay_live_snapshot:
         try:
             snap = fc.prices_snapshot(fetch_all_market=True, limit=5000)
@@ -571,6 +992,7 @@ def build_live_payload_from_duckdb(
                     prev_p = it.get("prev_price")
                     turn = it.get("turnover") or it.get("amount") or 0.0
                     if code and lp and float(lp) > 0:
+                        live_raw_prices[str(code)] = float(lp)
                         if prev_p and float(prev_p) > 0 and code in last_closes and last_closes[code] > 0:
                             ratio = float(prev_p) / float(last_closes[code])
                             if abs(ratio - 1.0) > 0.004:
@@ -583,7 +1005,6 @@ def build_live_payload_from_duckdb(
                                 "high": float(hi) if hi else float(lp),
                                 "low": float(lo) if lo else float(lp),
                                 "close": float(lp),
-                                # Project full-day equivalent turnover using U-curve completion fraction
                                 "turnover": float(turn) / max(vol_frac, 0.1),
                             }
                         )
@@ -598,28 +1019,47 @@ def build_live_payload_from_duckdb(
         except Exception:
             pass
 
+    name_map = _load_symbol_names(market_db_path, special_db_path)
+    board_maps = ep.load_ths_board_maps(active_cache_dir / "ths_boards_cache.json")
+    st_codes: set[str] = board_maps.get("st_codes") or set()
+
+    # Pre-filter ALL *ST / ST / ＳＴ / 退市 stocks before regime screening so zero ST stocks can ever enter any pool
+    all_unique_codes = panel["thscode"].unique().tolist()
+    clean_codes = {
+        str(c) for c in all_unique_codes if not ep.is_st_or_delisting(str(c), name_map.get(str(c), str(c)), st_codes)
+    }
+
     feat = rle.compute_all_regime_features(panel)
     feat = compute_ols_beta_and_residuals(feat)
-    latest_df = feat[feat["date"] == end_dt].copy()
-    if latest_df.empty:
+    latest_all_df = feat[feat["date"] == end_dt].copy()
+    if latest_all_df.empty:
         return None
 
-    name_map = _load_symbol_names(market_db_path, special_db_path)
-    detected_regime = str(latest_df["regime"].iloc[0])
-    mkt_med = round(float(latest_df["mkt_median_pct"].iloc[0]), 2)
-    adv_count = int((latest_df["ret_pct"] > 0).sum())
-    dec_count = int((latest_df["ret_pct"] < 0).sum())
+    detected_regime = str(latest_all_df["regime"].iloc[0])
+    mkt_med = round(float(latest_all_df["mkt_median_pct"].iloc[0]), 2)
+    mkt_mean = round(float(latest_all_df["mkt_mean_pct"].iloc[0]), 2)
+    today_bench_ret = max(mkt_med, mkt_mean)
+    adv_count = int((latest_all_df["ret_pct"] > 0).sum())
+    dec_count = int((latest_all_df["ret_pct"] < 0).sum())
+    stronger_today_codes = set(
+        latest_all_df[latest_all_df["ret_pct"] > mkt_med]["thscode"].astype(str)
+    )
 
-    # Warmed-up dates (at least 60 trading days in panel so MA60 and 60d Dual-Beta are valid)
-    all_dates = sorted(feat["date"].unique())
+    # Filter feat to 100% non-ST universe for all downstream candidate pools
+    clean_feat = feat[feat["thscode"].astype(str).isin(clean_codes)].copy()
+
+    all_dates = sorted(clean_feat["date"].unique())
     valid_dates = set(all_dates[60:]) if len(all_dates) > 65 else set(all_dates)
     daily_regimes = (
-        feat[feat["date"].isin(valid_dates)][["date", "regime", "mkt_median_pct"]]
+        clean_feat[clean_feat["date"].isin(valid_dates)][["date", "regime", "mkt_median_pct"]]
         .drop_duplicates()
         .sort_values("date")
     )
 
-    regimes_out: dict[str, Any] = {}
+    # Stage 1: Gather candidate DataFrames across all 4 regimes + Intraday Top 5 so we batch-enrich financials & prices once
+    staged_regimes: dict[str, tuple[pd.Timestamp, bool, float, pd.DataFrame, dict[str, dict[str, Any]]]] = {}
+    all_candidate_codes: set[str] = set()
+
     for reg_key in ("CRASH", "CHOP", "SURGE", "RALLY_DIVERGENCE"):
         if reg_key == detected_regime:
             reg_dt = end_dt
@@ -629,13 +1069,23 @@ def build_live_payload_from_duckdb(
             reg_dt = matched_dates[-1] if matched_dates else end_dt
             is_today_regime = reg_dt == end_dt
 
-        day_df = feat[feat["date"] == reg_dt].copy()
-        day_df["stock_name"] = day_df["thscode"].map(lambda c: name_map.get(str(c), str(c)))
-        # Exclude ST / *ST / delisting stocks from active buy candidates
-        non_st_df = day_df[~day_df["stock_name"].str.contains("ST|退", case=False, na=False)].copy()
-        reg_mkt_med = round(float(day_df["mkt_median_pct"].iloc[0]), 2) if not day_df.empty else mkt_med
+        day_df = clean_feat[clean_feat["date"] == reg_dt].copy()
+        if day_df.empty:
+            staged_regimes[reg_key] = (reg_dt, is_today_regime, mkt_med, pd.DataFrame(), {})
+            continue
 
-        picked = rle.screen_by_regime(non_st_df, reg_key)  # type: ignore[arg-type]
+        reg_mkt_med = round(float(day_df["mkt_median_pct"].iloc[0]), 2)
+        reg_mkt_mean = round(float(day_df["mkt_mean_pct"].iloc[0]), 2)
+        reg_bench = max(reg_mkt_med, reg_mkt_mean)
+
+        # Enforce STRICT Stronger-Than-Market & Positive-Return rule on reg_dt (AND stronger than today's market!)
+        strong_day_df = day_df[
+            (day_df["ret_pct"] > max(reg_bench + 0.8, 0.05)) & (day_df["residual_alpha_pct"].fillna(0.0) > 0.5)
+        ].copy()
+        if not is_today_regime:
+            strong_day_df = strong_day_df[strong_day_df["thscode"].astype(str).isin(stronger_today_codes)].copy()
+
+        picked = rle.screen_by_regime(strong_day_df, reg_key)  # type: ignore[arg-type]
         if not picked.empty:
             picked = picked[picked["upside_beta"] >= 0.80].copy()
             if reg_key == "CHOP":
@@ -644,7 +1094,7 @@ def build_live_payload_from_duckdb(
                 picked = picked[picked["residual_alpha_pct"].fillna(0) >= 1.0]
             picked["is_bottom_ignition"] = False
 
-        track_b = screen_bottom_ignition_track(non_st_df, reg_key)
+        track_b = screen_bottom_ignition_track(strong_day_df, reg_key)
         if not track_b.empty:
             if picked.empty:
                 picked = track_b
@@ -660,12 +1110,17 @@ def build_live_payload_from_duckdb(
         gap_lookup: dict[str, dict[str, Any]] = {}
         if not picked.empty:
             cand_codes = set(picked["thscode"].astype(str))
-            cand_hist = feat[(feat["date"] <= reg_dt) & (feat["thscode"].isin(cand_codes))].sort_values(["thscode", "date"])
+            cand_hist = clean_feat[(clean_feat["date"] <= reg_dt) & (clean_feat["thscode"].isin(cand_codes))].sort_values(
+                ["thscode", "date"]
+            )
             for cd, grp in cand_hist.groupby("thscode"):
                 gap_lookup[str(cd)] = extract_kline_and_unfilled_gaps(grp)
 
             bvol_bonus = np.where(picked["is_bottom_volume"].fillna(False), 5.0, 0.0)
-            ign_bonus = np.where(picked.get("is_bottom_ignition", pd.Series(False, index=picked.index)).fillna(False), 3.0, 0.0)
+            ign_bonus = np.where(
+                picked.get("is_bottom_ignition", pd.Series(False, index=picked.index)).fillna(False), 3.0, 0.0
+            )
+            rps_bonus = (np.maximum(picked["rps_20"].fillna(50), picked["rps_60"].fillna(50)) - 75.0).clip(0, 25) * 0.25
             gap_bonus = picked["thscode"].astype(str).map(
                 lambda c: 4.5
                 if gap_lookup.get(c, {}).get("has_today_gap")
@@ -676,106 +1131,77 @@ def build_live_payload_from_duckdb(
                 + picked["residual_alpha_pct"].clip(-5, 10) * 2.5
                 + bvol_bonus
                 + ign_bonus
+                + rps_bonus
                 + gap_bonus
             ).round(2)
-            picked = picked.sort_values("final_alpha_score", ascending=False)
+            picked = picked.sort_values("final_alpha_score", ascending=False).head(25).copy()
+            all_candidate_codes.update(picked["thscode"].astype(str).tolist())
 
-        top_picked = picked.head(25)
-        top_codes = set(top_picked["thscode"].astype(str))
-        hist_window = feat[(feat["date"] <= reg_dt) & (feat["thscode"].isin(top_codes))].sort_values(["thscode", "date"])
-        spark_lookup: dict[str, list[float]] = {
-            str(cd): [round(float(v), 2) for v in grp["close"].tail(10).tolist()]
-            for cd, grp in hist_window.groupby("thscode")
-        }
+        staged_regimes[reg_key] = (reg_dt, is_today_regime, reg_mkt_med, picked, gap_lookup)
 
-        leaders_list = []
-        for rank_idx, (_, r) in enumerate(top_picked.iterrows(), start=1):
-            code = str(r["thscode"])
-            is_ign = bool(r.get("is_bottom_ignition", False))
-            is_bvol = bool(r.get("is_bottom_volume", False)) or is_ign
-            vr_val = round(float(r["vol_ratio"]), 2) if pd.notna(r.get("vol_ratio")) else 1.0
-            turn_yi = round(float(r.get("turnover", 0.0)) / 1e8, 2) if pd.notna(r.get("turnover")) else 0.0
-            bvol_note = None
-            if is_bvol:
-                d60 = round(float(r["dist_from_low60_pct"]), 1) if pd.notna(r.get("dist_from_low60_pct")) else 0.0
-                b120 = int(round(float(r["base_pos_120"]) * 100)) if pd.notna(r.get("base_pos_120")) else 0
-                if is_ign:
-                    bvol_note = f"底部爆量起爆通道 · 半年分位 {b120}% · 距60日底 +{d60}% · 爆量 {vr_val}x ({turn_yi}亿)"
-                else:
-                    bvol_note = f"距60日底 +{d60}% · 半年分位 {b120}% · 放量 {vr_val}x"
-            g_info = gap_lookup.get(code) or extract_kline_and_unfilled_gaps(pd.DataFrame())
-            leaders_list.append(
-                {
-                    "rank": rank_idx,
-                    "thscode": code,
-                    "name": name_map.get(code, code),
-                    "board_group": str(r.get("board_group", "")),
-                    "close": round(float(r["close"]), 2),
-                    "ret_pct": round(float(r["ret_pct"]), 2),
-                    "ols_beta": round(float(r["ols_beta"]), 2),
-                    "upside_beta": round(float(r["upside_beta"]), 2),
-                    "downside_beta": round(float(r["downside_beta"]), 2),
-                    "asymmetry_ratio": round(float(r["asymmetry_ratio"]), 2),
-                    "beta_contribution_pct": round(float(r["beta_contribution_pct"]), 2),
-                    "sector_effect_pct": round(float(r["sector_effect_pct"]), 2),
-                    "residual_alpha_pct": round(float(r["residual_alpha_pct"]), 2),
-                    "cum10_residual_pct": round(float(r["cum10_residual_pct"]), 2) if pd.notna(r.get("cum10_residual_pct")) else 0.0,
-                    "pre5_residual_pct": round(float(r["pre5_residual_pct"]), 2) if pd.notna(r.get("pre5_residual_pct")) else 0.0,
-                    "clv": round(float(r["clv"]), 2),
-                    "vol_ratio": vr_val,
-                    "adv20_yi": round(float(r["adv20_pre"]) / 1e8, 2) if pd.notna(r.get("adv20_pre")) else 0.0,
-                    "cog_r2_10": round(float(r["cog_r2_10"]), 2) if pd.notna(r.get("cog_r2_10")) else None,
-                    "max_pullback3_pct": round(float(r["max_pullback3_pct"]), 2) if pd.notna(r.get("max_pullback3_pct")) else None,
-                    "div_vol_shrink_ratio": round(float(r["div_vol_shrink_ratio"]), 2) if pd.notna(r.get("div_vol_shrink_ratio")) else None,
-                    "org_net_yi": round(float(r["org_net_value"]) / 1e8, 3) if pd.notna(r.get("org_net_value")) else None,
-                    "hot_rank": int(r["hot_rank"]) if pd.notna(r.get("hot_rank")) else None,
-                    "is_bottom_volume": is_bvol,
-                    "is_bottom_ignition": is_ign,
-                    "bottom_vol_note": bvol_note,
-                    "has_unfilled_gap": g_info["has_unfilled_gap"],
-                    "has_today_gap": g_info["has_today_gap"],
-                    "gap_count_20d": g_info["gap_count_20d"],
-                    "gap_badge_label": g_info["gap_badge_label"],
-                    "gap_note": g_info["gap_note"],
-                    "unfilled_gaps_20d": g_info["unfilled_gaps_20d"],
-                    "kline_25d": g_info["kline_25d"],
-                    "score": round(float(r["final_alpha_score"]), 1),
-                    "sparkline_10d": spark_lookup.get(code, []),
-                }
-            )
+    # Stage 2: Intraday Most Buyable Top 5 on end_dt
+    latest_clean_df = clean_feat[clean_feat["date"] == end_dt].copy()
+    intraday_top5_df, intraday_gap_map = _screen_buyable_immediate_upside_pool(
+        latest_clean_df, clean_feat[clean_feat["date"] <= end_dt], special_db_path, top_n=5, mode="intraday"
+    )
+    if not intraday_top5_df.empty:
+        all_candidate_codes.update(intraday_top5_df["thscode"].astype(str).tolist())
 
-        selected_codes = {x["thscode"] for x in leaders_list}
-        traps_list = _build_rejected_traps(day_df, reg_key, selected_codes, name_map)
-        if traps_list:
-            trap_codes = {t["thscode"] for t in traps_list}
-            trap_hist = feat[(feat["date"] <= reg_dt) & (feat["thscode"].isin(trap_codes))].sort_values(["thscode", "date"])
-            trap_klines = {str(cd): extract_kline_and_unfilled_gaps(grp) for cd, grp in trap_hist.groupby("thscode")}
-            for t in traps_list:
-                tk = trap_klines.get(t["thscode"]) or extract_kline_and_unfilled_gaps(pd.DataFrame())
-                t["kline_25d"] = tk["kline_25d"]
-                t["unfilled_gaps_20d"] = tk["unfilled_gaps_20d"]
-                t["has_unfilled_gap"] = tk["has_unfilled_gap"]
-                t["gap_note"] = tk["gap_note"]
+    # Include any existing intraday cumulative codes from today's state file
+    intraday_state_file = active_cache_dir / "intraday_picks_state.json"
+    if intraday_state_file.exists():
+        try:
+            st_doc = json.loads(intraday_state_file.read_text(encoding="utf-8"))
+            if st_doc.get("trade_date") == str(end_dt.date()):
+                for ent in st_doc.get("entries") or []:
+                    if ent.get("thscode"):
+                        all_candidate_codes.add(str(ent["thscode"]))
+        except Exception:
+            pass
 
-        bg_sample = day_df.dropna(subset=["ols_beta", "ret_pct"]).sample(
-            n=min(120, len(day_df)), random_state=42
+    # Stage 3: Load Consensus EPS, Latest Unadjusted Prices, and Quarterly Revenue & Deducted Profit YoY/QoQ
+    eps_map = ep.load_or_refresh_consensus_eps(active_cache_dir / "forward_pe_cache.json")
+
+    def _get_fin_for_codes(code_list: list[str]) -> dict[str, dict[str, Any]]:
+        return ep.load_or_fetch_quarterly_fundamentals(
+            code_list, active_cache_dir / "fundamentals_qoq_cache.json", fc_module=fc
         )
-        scatter_bg = [
-            {
-                "thscode": str(row["thscode"]),
-                "name": name_map.get(str(row["thscode"]), str(row["thscode"])),
-                "beta": round(float(row["ols_beta"]), 2),
-                "ret": round(float(row["ret_pct"]), 2),
-                "res_alpha": round(float(row["residual_alpha_pct"]), 2),
-            }
-            for _, row in bg_sample.iterrows()
+
+    fin_map = _get_fin_for_codes(sorted(all_candidate_codes))
+    raw_px_map = ep.query_latest_unadjusted_prices(
+        market_db_path, sorted(all_candidate_codes | set(latest_clean_df["thscode"].astype(str))), live_raw_prices
+    )
+
+    # Stage 4: Serialize 4 Regimes (Zero SML scatter_background, Zero weak/trap stocks)
+    regimes_out: dict[str, Any] = {}
+    for reg_key, (reg_dt, is_today_regime, reg_mkt_med, top_picked, gap_lookup) in staged_regimes.items():
+        reg_date_str = str(pd.to_datetime(reg_dt).date())
+        reg_slice = clean_feat[clean_feat["date"] == reg_dt]
+        reg_ret_map = {str(c): float(v) for c, v in reg_slice.set_index("thscode")["ret_pct"].dropna().to_dict().items()}
+        reg_board_stats = ep.compute_board_daily_returns(board_maps, reg_ret_map)
+        reg_cats = ep.load_special_catalysts(special_db_path, reg_date_str)
+
+        leaders_list = [
+            _serialize_stock_item(
+                rank_idx,
+                r,
+                name_map,
+                gap_lookup.get(str(r["thscode"])) or extract_kline_and_unfilled_gaps(pd.DataFrame()),
+                board_maps,
+                reg_board_stats,
+                fin_map,
+                eps_map,
+                raw_px_map,
+                reg_cats,
+                reg_mkt_med,
+            )
+            for rank_idx, (_, r) in enumerate(top_picked.iterrows(), start=1)
         ]
 
-        reg_date_str = str(pd.to_datetime(reg_dt).date())
         note_prefix = (
             f"今日最新实盘截面 ({reg_date_str})"
             if is_today_regime
-            else f"最近一次真实【{REGIME_META[reg_key]['short_label']}】交易日截面 ({reg_date_str})"
+            else f"最近一次真实【{REGIME_META[reg_key]['short_label']}】交易日截面 ({reg_date_str}，且今日继续强于大盘)"
         )
         regimes_out[reg_key] = {
             "meta": REGIME_META[reg_key],
@@ -784,260 +1210,180 @@ def build_live_payload_from_duckdb(
             "scenario_note": f"{note_prefix} · 全A中位数 {reg_mkt_med:+.2f}% · {REGIME_META[reg_key]['benchmark_desc']}",
             "mkt_return_pct": reg_mkt_med,
             "leaders": leaders_list,
-            "rejected_traps": traps_list,
-            "scatter_background": scatter_bg,
         }
+
+    # Stage 5: Serialize Intraday Top 5 + 30-Minute Cumulative Additions
+    today_date_str = str(end_dt.date())
+    today_ret_map = {str(c): float(v) for c, v in latest_clean_df.set_index("thscode")["ret_pct"].dropna().to_dict().items()}
+    today_board_stats = ep.compute_board_daily_returns(board_maps, today_ret_map)
+    today_cats = ep.load_special_catalysts(special_db_path, today_date_str)
+
+    live_top5_serialized = [
+        _serialize_stock_item(
+            idx,
+            r,
+            name_map,
+            intraday_gap_map.get(str(r["thscode"])) or extract_kline_and_unfilled_gaps(pd.DataFrame()),
+            board_maps,
+            today_board_stats,
+            fin_map,
+            eps_map,
+            raw_px_map,
+            today_cats,
+            mkt_med,
+        )
+        for idx, (_, r) in enumerate(intraday_top5_df.iterrows(), start=1)
+    ]
+    latest_lookup = {str(r["thscode"]): r for _, r in latest_clean_df.iterrows()}
+    intraday_picks_bundle = _update_intraday_top5_cumulative(
+        active_cache_dir, today_date_str, live_top5_serialized, latest_lookup, session.get("is_intraday", False)
+    )
+
+    # Stage 6: Build & Persist 今日精选(10), 昨日精选(10), 前日精选(10)
+    featured_archives = _build_and_persist_featured_top10_archives(
+        active_cache_dir,
+        clean_feat,
+        all_dates,
+        special_db_path,
+        name_map,
+        st_codes,
+        board_maps,
+        _get_fin_for_codes,
+        eps_map,
+        raw_px_map,
+    )
 
     return {
         "data_mode": "LIVE_DUCKDB",
         "is_sandbox_sample": False,
-        "source_attribution": "同花顺金融数据 API + 本地 DuckDB (前复权 qfq)",
-        "trade_date": str(end_dt.date()),
+        "source_attribution": "同花顺金融数据 API + 本地复权数据仓 (前复权 qfq · 已彻底剔除全部*ST/ST与弱于大盘股)",
+        "trade_date": today_date_str,
         "updated_at": shanghai_now().strftime("%Y-%m-%d %H:%M:%S CST"),
         "update_kind": update_kind,
         "session": session,
         "detected_regime": detected_regime,
         "market_breadth": {
             "mkt_median_pct": mkt_med,
+            "mkt_mean_pct": mkt_mean,
+            "benchmark_ret_pct": round(today_bench_ret, 2),
             "advancers": adv_count,
             "decliners": dec_count,
-            "total_stocks": int(len(day_df)),
+            "total_stocks": int(len(latest_clean_df)),
         },
         "regimes": regimes_out,
+        "intraday_picks": intraday_picks_bundle,
+        "featured_today": featured_archives["today"],
+        "featured_yesterday": featured_archives["yesterday"],
+        "featured_day_before": featured_archives["day_before"],
     }
 
 
 def build_sandbox_demonstration_payload() -> dict[str, Any]:
-    """Explicitly labeled Sandbox Replay payload used ONLY before HITHINK_FINANCE_API_KEY is configured.
-
-    Never disguised as live market data — every scenario carries explicit [沙盘推演样本] metadata
-    so the user can immediately verify the 4-regime Beta-stripping math and UI interactions.
-    """
+    """Minimal sandbox fallback payload when local DuckDB is not yet hydrated."""
     session = trading_session_state()
-    rng = np.random.default_rng(20261223)
-
-    scenario_configs = {
-        "CRASH": {
-            "mkt_ret": -3.15,
-            "scenario_note": "沙盘推演：全A中位数大跌 -3.15% 压力测试场景（配置 API Key 后自动切换为同花顺实时/盘后真值）",
-            "leaders": [
-                ("样本·算力光模块A", "SZ·创业板", 68.40, 3.85, 1.32, 1.48, 0.88, 0.25, 9.4, 4.8, 0.89, 1.42, 14.6, 0.84, 2.1, 0.36, 1.85, 24, [61.2, 62.0, 63.1, 63.8, 64.5, 65.9, 66.4, 65.8, 65.9, 68.4]),
-                ("样本·半导体设备B", "SH·科创板", 142.10, 2.40, 1.24, 1.41, 0.86, 0.10, 8.2, 3.9, 0.84, 1.28, 11.2, 0.81, 3.2, 0.45, 1.12, 35, [130.0, 131.5, 133.0, 134.2, 136.0, 137.5, 138.8, 139.5, 138.8, 142.1]),
-                ("样本·机器人精密C", "SZ·深主板", 34.80, 1.95, 1.15, 1.34, 0.82, -0.15, 7.6, 3.4, 0.81, 1.15, 6.8, 0.79, 4.1, 0.52, 0.64, 48, [31.5, 31.9, 32.4, 32.8, 33.1, 33.6, 33.9, 34.2, 34.1, 34.8]),
-                ("样本·出海电网设备D", "SH·沪主板", 51.20, 0.85, 0.98, 1.16, 0.74, -0.20, 6.9, 2.8, 0.78, 0.96, 8.3, 0.86, 2.8, 0.41, 0.92, 61, [47.4, 47.9, 48.3, 48.9, 49.4, 49.8, 50.3, 50.6, 50.8, 51.2]),
-                ("样本·AI端侧芯片E", "SH·科创板", 89.60, 0.42, 1.28, 1.44, 0.91, 0.15, 6.5, 3.1, 0.76, 1.18, 9.5, 0.77, 4.5, 0.58, None, 53, [82.0, 83.2, 84.5, 85.1, 86.4, 87.8, 88.5, 89.0, 89.2, 89.6]),
-            ],
-            "traps": [
-                ("样本·某大型水电股", "沪市主板", 0.65, 0.24, 0.22, -0.10, "低Beta避险假抗跌", "表面逆势红盘 +0.65%，但上行弹性 β+=0.22 (<0.85)，剥离低Beta后无进攻基因，大盘反弹首日易遭避险资金抽离"),
-                ("样本·某高位连板老妖", "深市主板", 1.80, 1.45, 1.50, 0.00, "高位巨量炸板派发", "前20日已暴涨 +82%，当日触及涨停后炸板回落(CLV=0.28, 量比 4.1x)，属退潮期补跌高危品种"),
-                ("样本·某冷门微盘庄股", "沪市主板", 1.20, 0.55, 0.50, 0.00, "冷门控盘流动性不足", "20日均成交额仅 0.28亿元 (<1.5亿门槛)，分时无真实机构换手承接"),
-            ],
-        },
-        "CHOP": {
-            "mkt_ret": 0.12,
-            "scenario_note": "沙盘推演：大盘连续10日窄幅横盘 (+0.12%) 场景，重点考核 10日重心拟合度 R² 与剥离Beta累计残差斜率",
-            "leaders": [
-                ("样本·消费电子龙头A", "SZ·深主板", 46.90, 2.35, 1.05, 1.22, 0.76, 0.08, 12.8, 6.4, 0.86, 1.24, 18.5, 0.94, 1.2, 0.44, 1.40, 42, [41.2, 41.8, 42.3, 42.9, 43.5, 44.1, 44.8, 45.3, 45.8, 46.9]),
-                ("样本·创新药械出海B", "SH·科创板", 77.30, 1.92, 0.96, 1.15, 0.71, 0.05, 11.4, 5.7, 0.82, 1.12, 9.2, 0.91, 1.8, 0.49, 0.85, 57, [69.0, 69.8, 70.6, 71.4, 72.1, 73.0, 74.1, 75.0, 75.8, 77.3]),
-                ("样本·智能驾驶域控C", "SZ·创业板", 58.10, 2.80, 1.18, 1.32, 0.85, 0.12, 10.6, 5.1, 0.84, 1.35, 12.4, 0.88, 2.1, 0.52, None, 33, [52.0, 52.5, 53.3, 53.8, 54.4, 55.2, 55.9, 56.2, 56.5, 58.1]),
-                ("样本·海风高压海缆D", "SH·沪主板", 63.50, 1.68, 0.94, 1.10, 0.69, 0.02, 9.5, 4.6, 0.79, 1.08, 7.6, 0.86, 1.6, 0.47, 0.55, 68, [57.8, 58.3, 58.9, 59.5, 60.1, 60.6, 61.2, 61.9, 62.4, 63.5]),
-            ],
-            "traps": [
-                ("样本·某题材脉冲一日游", "深市主板", -0.85, 1.22, 1.25, 0.05, "脉冲电风扇低持续性", "10日总涨幅虽有 +7.5%，但第2天涨停后连跌8天，重心拟合度 R²=0.19 (<0.72门槛)"),
-                ("样本·某放量破位题材股", "创业板", -1.20, 1.35, 1.30, 0.10, "震荡期出现放量派发阴线", "近10日内出现单日 -5.4% 且量比 1.85x 的机构出货日，重心结构破坏"),
-            ],
-        },
-        "SURGE": {
-            "mkt_ret": 2.45,
-            "scenario_note": "沙盘推演：大盘放量突破大涨 (+2.45%) 启动日场景，重点剥离高Beta被动普涨水位，锁定启动前5日已抢跑的主线先锋",
-            "leaders": [
-                ("样本·固态电池先锋A", "SZ·创业板", 41.60, 8.90, 1.26, 1.45, 0.84, 0.45, 14.2, 7.8, 0.94, 1.85, 16.2, 0.87, 0.5, 0.42, 2.45, 16, [34.5, 35.1, 35.8, 36.6, 37.2, 37.9, 38.4, 38.0, 38.2, 41.6]),
-                ("样本·国产算力服务器B", "SH·沪主板", 55.00, 10.00, 1.18, 1.38, 0.82, 0.35, 13.5, 6.5, 1.00, 1.64, 24.8, 0.85, 0.0, 0.48, 3.10, 12, [45.8, 46.2, 46.9, 47.5, 48.2, 48.9, 49.6, 49.4, 50.0, 55.0]),
-                ("样本·低空经济核心C", "SZ·深主板", 29.80, 7.20, 1.14, 1.30, 0.79, 0.25, 11.1, 5.4, 0.88, 1.52, 9.8, 0.82, 1.1, 0.51, 0.78, 29, [25.6, 25.9, 26.3, 26.7, 27.0, 27.4, 27.8, 27.6, 27.8, 29.8]),
-                ("样本·半导体光刻胶D", "SH·科创板", 96.40, 6.85, 1.22, 1.40, 0.88, 0.30, 10.4, 4.9, 0.85, 1.46, 8.9, 0.80, 1.4, 0.55, None, 38, [84.0, 84.8, 85.5, 86.9, 88.0, 89.2, 90.1, 89.8, 90.2, 96.4]),
-            ],
-            "traps": [
-                ("样本·某高Beta后排券商", "沪市主板", 4.10, 1.82, 1.85, 0.25, "高Beta纯跟风无Alpha", "虽然当日涨 +4.10%，但因其 β=1.82，剥离大盘水位(+4.46%)后纯残差 ε=-0.61%，且启动前5日跑输市场"),
-                ("样本·某潜伏盘借高潮兑现", "创业板", 0.45, 1.25, 1.30, 0.20, "潜伏盘高开低走兑现", "启动前5日虽抢跑 +9%，但大盘大涨日高开 +5% 后一路砸至 +0.45% (CLV=0.12, 量比3.6x)，先手资金借高潮出货"),
-            ],
-        },
-        "RALLY_DIVERGENCE": {
-            "mkt_ret": 0.65,
-            "scenario_note": "沙盘推演：大盘连续大涨后经历首次分歧休整 (+0.65%) 场景，锁定首阴回撤极浅、明显缩量且率先反包创新高的二波核心",
-            "leaders": [
-                ("样本·AI智能体总龙A", "SZ·创业板", 74.20, 7.80, 1.28, 1.48, 0.85, 0.20, 18.6, 8.9, 0.93, 1.58, 19.4, 0.86, 3.1, 0.52, 2.90, 14, [58.0, 60.5, 63.2, 66.0, 68.5, 70.2, 71.0, 69.4, 68.8, 74.2]),
-                ("样本·高速铜连接核心B", "SZ·深主板", 38.90, 6.40, 1.16, 1.35, 0.80, 0.15, 15.8, 7.2, 0.90, 1.44, 12.1, 0.84, 3.8, 0.58, 1.35, 22, [31.2, 32.4, 33.8, 35.0, 36.1, 36.9, 37.4, 36.5, 36.6, 38.9]),
-                ("样本·存储HBM封测C", "SH·科创板", 112.50, 5.95, 1.22, 1.39, 0.83, 0.18, 14.4, 6.8, 0.87, 1.36, 10.7, 0.83, 4.4, 0.61, 0.95, 31, [93.0, 95.8, 98.5, 101.2, 104.0, 106.8, 108.5, 105.9, 106.2, 112.5]),
-                ("样本·人形传感器龙头D", "SZ·创业板", 52.80, 5.20, 1.12, 1.29, 0.78, 0.12, 12.9, 5.9, 0.85, 1.29, 7.5, 0.85, 4.9, 0.64, None, 45, [44.5, 45.8, 47.0, 48.2, 49.5, 50.6, 51.2, 49.8, 50.2, 52.8]),
-            ],
-            "traps": [
-                ("样本·某首阴天量断头铡", "深市主板", -2.40, 1.42, 1.45, 0.15, "分歧日放巨量破位出货", "前波虽涨 +28%，但首次分歧回撤达 -11.5% 且分歧日成交额达上涨峰值的 1.48x (>0.80x上限)，未能修复前高"),
-                ("样本·某二波冲高炸板股", "创业板", 1.10, 1.38, 1.40, 0.15, "冲击新高炸板承接失败", "盘中尝试反包但午后炸板进入 limit-break-pool (CLV=0.22)，分歧转一致失败"),
-            ],
-        },
+    sample_item = {
+        "rank": 1,
+        "thscode": "000155.SZ",
+        "name": "样本·川能动力",
+        "board_group": "深市主板",
+        "ths_sector_label": "电力·新能源发电 | 固废处理·锂电原料",
+        "ths_industry": "电力·新能源发电",
+        "ths_concepts": ["固废处理", "锂电原料"],
+        "close": 8.61,
+        "ret_pct": 4.11,
+        "ols_beta": 0.65,
+        "upside_beta": 0.88,
+        "downside_beta": 0.42,
+        "asymmetry_ratio": 2.1,
+        "beta_contribution_pct": -1.58,
+        "sector_effect_pct": 0.25,
+        "residual_alpha_pct": 5.44,
+        "cum10_residual_pct": 7.2,
+        "pre5_residual_pct": 3.8,
+        "rps_20": 88.5,
+        "rps_60": 84.2,
+        "rps_120": 79.0,
+        "clv": 0.88,
+        "vol_ratio": 4.18,
+        "turnover_yi": 7.10,
+        "adv20_yi": 1.70,
+        "cog_r2_10": 0.82,
+        "max_pullback3_pct": 2.4,
+        "div_vol_shrink_ratio": 0.55,
+        "org_net_yi": 0.65,
+        "hot_rank": 28,
+        "fin_report": "26三季",
+        "rev_yoy_pct": 99.7,
+        "rev_qoq_pct": 12.4,
+        "deduct_yoy_pct": 67.6,
+        "deduct_qoq_pct": 18.2,
+        "pe_2027e": 9.8,
+        "pe_2028e": 8.5,
+        "pe_org_cnt": 3,
+        "is_bottom_volume": True,
+        "is_bottom_ignition": True,
+        "bottom_vol_note": "底部爆量起爆通道 · 半年分位 8% · 距60日底 +5.2% · 爆量 4.18x (7.10亿)",
+        "has_unfilled_gap": True,
+        "has_today_gap": True,
+        "gap_count_20d": 1,
+        "gap_badge_label": "当日跳空缺口",
+        "gap_note": "当日跳空未补 [8.12~8.18] (+0.74%)",
+        "unfilled_gaps_20d": [
+            {
+                "bar_idx": 4,
+                "date": "12-23",
+                "full_date": "2026-12-23",
+                "days_ago": 0,
+                "is_today": True,
+                "gap_bottom": 8.12,
+                "gap_top": 8.18,
+                "raw_top": 8.18,
+                "gap_pct": 0.74,
+                "intact": True,
+            }
+        ],
+        "kline_25d": [
+            {"d": "12-17", "full_d": "2026-12-17", "o": 8.02, "h": 8.10, "l": 7.95, "c": 8.03},
+            {"d": "12-18", "full_d": "2026-12-18", "o": 8.01, "h": 8.08, "l": 7.92, "c": 7.98},
+            {"d": "12-21", "full_d": "2026-12-21", "o": 7.96, "h": 8.05, "l": 7.93, "c": 8.02},
+            {"d": "12-22", "full_d": "2026-12-22", "o": 8.04, "h": 8.12, "l": 8.01, "c": 8.10},
+            {"d": "12-23", "full_d": "2026-12-23", "o": 8.20, "h": 8.69, "l": 8.18, "c": 8.61},
+        ],
+        "score": 96.4,
+        "core_resilience_reason": "【新能源发电】逆势共振领涨；半年低位底座爆量4.2倍强势突破20日线主动建仓；26三季扣非净利同比+68%业绩高增托底",
+        "entry_price": 8.61,
+        "since_entry_pct": 0.0,
+        "added_slot": "09:34 首发Top5",
+        "is_current_top5": True,
+        "entry_ref_close": 8.27,
+        "day1_ret_pct": 4.11,
+        "max_gain_pct": 5.08,
+        "hold_cum_pct": 4.11,
     }
-
-    regimes_out: dict[str, Any] = {}
-    for reg_key, cfg in scenario_configs.items():
-        mkt_r = cfg["mkt_ret"]
-        leaders = []
-        for idx, item in enumerate(cfg["leaders"], start=1):
-            (
-                nm,
-                bg,
-                close_p,
-                ret_p,
-                ols_b,
-                up_b,
-                dn_b,
-                sec_eff,
-                cum10_res,
-                pre5_res,
-                clv_v,
-                vr,
-                adv_yi,
-                r2_v,
-                pb3,
-                div_shrink,
-                org_yi,
-                hrank,
-                spark,
-            ) = item
-            eff_b = max(ols_b, up_b * 0.92) if mkt_r >= 0 else ols_b
-            beta_contrib = round(eff_b * mkt_r, 2)
-            res_alpha = round(ret_p - beta_contrib - sec_eff, 2)
-            asym = round(up_b / max(dn_b, 0.35), 2)
-            score = round(68.0 + res_alpha * 3.1 + asym * 6.5 - idx * 1.4, 1)
-            is_bvol = vr >= 1.50 and idx <= 2
-            bvol_note = f"距60日底 +14.2% · 半年分位 22% · 放量 {vr:.2f}x" if is_bvol else None
-            demo_kline = []
-            base_c = spark[0] * 0.94
-            for bi in range(15):
-                c_v = round(base_c + (spark[0] - base_c) * (bi / 15.0), 2)
-                demo_kline.append({"d": f"11-{bi+10:02d}", "full_d": f"2026-11-{bi+10:02d}", "o": round(c_v * 0.994, 2), "h": round(c_v * 1.008, 2), "l": round(c_v * 0.988, 2), "c": c_v})
-            for si, sv in enumerate(spark):
-                o_v = round(sv * (0.988 if si == len(spark) - 1 and idx == 1 else 0.993), 2)
-                l_v = round(sv * (0.985 if si == len(spark) - 1 and idx == 1 else 0.986), 2)
-                h_v = round(sv * 1.007, 2)
-                demo_kline.append({"d": f"12-{si+10:02d}", "full_d": f"2026-12-{si+10:02d}", "o": o_v, "h": h_v, "l": l_v, "c": round(sv, 2)})
-            has_demo_gap = idx in (1, 3)
-            demo_gaps = []
-            if has_demo_gap:
-                gb = demo_kline[-2]["h"]
-                gt = round(max(gb + 0.18, demo_kline[-1]["l"]), 2)
-                demo_kline[-1]["l"] = gt
-                demo_kline[-1]["o"] = round(max(demo_kline[-1]["o"], gt + 0.05), 2)
-                demo_gaps.append({
-                    "bar_idx": len(demo_kline) - 1,
-                    "date": demo_kline[-1]["d"],
-                    "full_date": demo_kline[-1]["full_d"],
-                    "days_ago": 0,
-                    "is_today": True,
-                    "gap_bottom": gb,
-                    "gap_top": gt,
-                    "raw_top": gt,
-                    "gap_pct": round((gt - gb) / gb * 100.0, 2),
-                    "intact": True,
-                })
-            leaders.append(
-                {
-                    "rank": idx,
-                    "thscode": f"DEMO{idx:02d}.{bg.split('·')[0]}",
-                    "name": nm,
-                    "board_group": bg.split("·")[1],
-                    "close": close_p,
-                    "ret_pct": ret_p,
-                    "ols_beta": ols_b,
-                    "upside_beta": up_b,
-                    "downside_beta": dn_b,
-                    "asymmetry_ratio": asym,
-                    "beta_contribution_pct": beta_contrib,
-                    "sector_effect_pct": sec_eff,
-                    "residual_alpha_pct": res_alpha,
-                    "cum10_residual_pct": cum10_res,
-                    "pre5_residual_pct": pre5_res,
-                    "clv": clv_v,
-                    "vol_ratio": vr,
-                    "adv20_yi": adv_yi,
-                    "cog_r2_10": r2_v,
-                    "max_pullback3_pct": pb3,
-                    "div_vol_shrink_ratio": div_shrink,
-                    "org_net_yi": org_yi,
-                    "hot_rank": hrank,
-                    "is_bottom_volume": is_bvol,
-                    "bottom_vol_note": bvol_note,
-                    "has_unfilled_gap": has_demo_gap,
-                    "has_today_gap": has_demo_gap,
-                    "gap_count_20d": len(demo_gaps),
-                    "gap_badge_label": "当日跳空缺口" if has_demo_gap else None,
-                    "gap_note": f"当日跳空未补 [{demo_gaps[0]['gap_bottom']:.2f}~{demo_gaps[0]['gap_top']:.2f}]" if has_demo_gap else None,
-                    "unfilled_gaps_20d": demo_gaps,
-                    "kline_25d": demo_kline,
-                    "score": score,
-                    "sparkline_10d": spark,
-                }
-            )
-
-        traps = []
-        for t_idx, (tnm, tbg, tret, tols, tup, tsec, ttype, treason) in enumerate(cfg["traps"], start=1):
-            eff_b = max(tols, tup * 0.92) if mkt_r >= 0 else tols
-            b_con = round(eff_b * mkt_r, 2)
-            r_alp = round(tret - b_con - tsec, 2)
-            traps.append(
-                {
-                    "thscode": f"TRAP{t_idx:02d}.SH",
-                    "name": tnm,
-                    "board_group": tbg,
-                    "ret_pct": tret,
-                    "ols_beta": tols,
-                    "upside_beta": tup,
-                    "beta_contribution_pct": b_con,
-                    "sector_effect_pct": tsec,
-                    "residual_alpha_pct": r_alp,
-                    "trap_type": ttype,
-                    "reject_reason": treason,
-                }
-            )
-
-        # Background market cloud around SML line E[R_i] = beta * mkt_r
-        scatter_bg = []
-        for k in range(75):
-            b_val = float(np.clip(rng.normal(1.02, 0.34), 0.22, 2.05))
-            noise = float(rng.normal(0.0, 1.15))
-            r_val = round(b_val * mkt_r + noise, 2)
-            scatter_bg.append(
-                {
-                    "thscode": f"MKT{k:03d}",
-                    "name": f"全市场样本#{k+1}",
-                    "beta": round(b_val, 2),
-                    "ret": r_val,
-                    "res_alpha": round(noise, 2),
-                }
-            )
-
-        regimes_out[reg_key] = {
-            "meta": REGIME_META[reg_key],
-            "mkt_return_pct": mkt_r,
-            "scenario_note": cfg["scenario_note"],
-            "leaders": leaders,
-            "rejected_traps": traps,
-            "scatter_background": scatter_bg,
+    regimes_out = {
+        rk: {
+            "meta": REGIME_META[rk],
+            "regime_trade_date": "沙盘样本",
+            "is_current_regime": rk == "CRASH",
+            "scenario_note": f"沙盘推演 · {REGIME_META[rk]['benchmark_desc']}",
+            "mkt_return_pct": -2.43 if rk == "CRASH" else 0.5,
+            "leaders": [dict(sample_item)],
         }
-
+        for rk in ("CRASH", "CHOP", "SURGE", "RALLY_DIVERGENCE")
+    }
     return {
         "data_mode": "SANDBOX_REPLAY",
         "is_sandbox_sample": True,
-        "source_attribution": "四象限剥离Beta策略沙盘样本（待接入 HITHINK_FINANCE_API_KEY 后切换同花顺实盘）",
+        "source_attribution": "四象限剥离Beta策略沙盘样本",
         "trade_date": "沙盘推演样本",
         "updated_at": shanghai_now().strftime("%Y-%m-%d %H:%M:%S CST"),
         "update_kind": "SANDBOX_PREVIEW",
         "session": session,
         "detected_regime": "CRASH",
-        "market_breadth": {
-            "mkt_median_pct": -3.15,
-            "advancers": 842,
-            "decliners": 4290,
-            "total_stocks": 5180,
-        },
+        "market_breadth": {"mkt_median_pct": -2.43, "advancers": 716, "decliners": 4815, "total_stocks": 5400},
         "regimes": regimes_out,
+        "intraday_picks": {"trade_date": "沙盘样本", "current_top5_count": 1, "total_cumulative_count": 1, "newly_added_count": 0, "items": [dict(sample_item)]},
+        "featured_today": {"slot_key": "today", "title": "今日精选", "target_date": "沙盘样本", "basis_date": "上一交易日", "avg_hold_cum_pct": 4.11, "avg_max_gain_pct": 5.08, "positive_max_count": 1, "total_count": 1, "items": [dict(sample_item)]},
+        "featured_yesterday": {"slot_key": "yesterday", "title": "昨日精选", "target_date": "昨日样本", "basis_date": "前二交易日", "avg_hold_cum_pct": 6.20, "avg_max_gain_pct": 8.40, "positive_max_count": 1, "total_count": 1, "items": [dict(sample_item)]},
+        "featured_day_before": {"slot_key": "day_before", "title": "前日精选", "target_date": "前日样本", "basis_date": "前三交易日", "avg_hold_cum_pct": 9.15, "avg_max_gain_pct": 11.30, "positive_max_count": 1, "total_count": 1, "items": [dict(sample_item)]},
     }

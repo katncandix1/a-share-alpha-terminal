@@ -7,8 +7,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="纯Alpha选股" />
-  <title>A股四象限剥离 Beta 纯残差 Alpha 选股终端 | 手机与电脑实时同步</title>
-  <meta name="description" content="针对大盘大跌、横盘震荡、放量大涨、连涨分歧四种市场环境，剥离双向不对称 Beta 后的纯残差 Alpha 选股终端。盘中每30分钟、盘后自动更新，手机浏览器与电脑网页实时同步。" />
+  <title>A股剥离 Beta 纯残差 Alpha 选股终端 | 盘中Top5 · 今日/昨日/前日精选 · 手机电脑同步</title>
+  <meta name="description" content="100%剔除ST与弱于大盘股，覆盖大盘四象限强股、盘中最值得买入Top5(每30分钟动态新增)、以及基于上一交易日表现的今日精选10股、昨日精选、前日精选归档。内置同花顺板块、RPS、最新季营收与扣非净利同环比、2027/2028前瞻PE及核心抗跌原因。" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="./static/apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./static/icon-192.png" />
@@ -18,14 +18,14 @@
   <div class="app-shell">
     <header class="top-header">
       <div class="brand-block">
-        <h1>A股四象限剥离 Beta · 纯残差 Alpha 选股终端</h1>
+        <h1>A股剥离 Beta · 纯残差 Alpha 领涨选股终端</h1>
         <p class="brand-subtitle">
-          盘中每 30 分钟截面自动更新 · 盘后自动复权日结 · 手机浏览器版与电脑网页版实时同步
+          100%剔除 ST / *ST · 每交易日严选强于大盘个股 · 盘中每 30 分钟自动更新 · 手机与电脑实时同步
         </p>
       </div>
 
       <div class="header-controls">
-        <div class="sync-pill" id="sync-live-pill" title="手机浏览器与电脑网页通过实时事件流保持同一截面版本与自选同步">
+        <div class="sync-pill" id="sync-live-pill" title="手机浏览器与电脑网页通过实时版本对账保持同一截面同步">
           <span class="sync-dot"></span>
           <span id="sync-pill-text">双端实时同步在线</span>
         </div>
@@ -57,19 +57,44 @@
     </header>
 
     <section class="notice-banner live" id="data-mode-banner" aria-live="polite">
-      <div id="data-mode-text">正在读取实盘截面与跨端同步版本...</div>
+      <div id="data-mode-text">正在读取同花顺实盘截面与跨端同步版本...</div>
       <div style="display: flex; gap: 8px; align-items: center;">
         <span class="tabular" id="updated-at-label" style="font-size: 11.5px;"></span>
       </div>
     </section>
 
-    <nav class="regime-nav" aria-label="大盘四象限环境切换">
+    <!-- Primary 5-Pool Navigation Bar (Desktop & Mobile Top Synced) -->
+    <nav class="primary-pool-bar" id="primary-pool-bar" aria-label="五大核心选股池切换">
+      <button type="button" class="pool-pill-btn active" id="pool-btn-regime" data-pool="regime">
+        <span class="pool-pill-title">四象限强股</span>
+        <span class="pool-pill-badge tabular" id="badge-pool-regime">--</span>
+      </button>
+      <button type="button" class="pool-pill-btn is-hot" id="pool-btn-intraday" data-pool="intraday">
+        <span class="pool-pill-title">盘中必买 Top5</span>
+        <span class="pool-pill-badge tabular" id="badge-pool-intraday">5</span>
+      </button>
+      <button type="button" class="pool-pill-btn is-featured" id="pool-btn-featured_today" data-pool="featured_today">
+        <span class="pool-pill-title">精选 (今日10股)</span>
+        <span class="pool-pill-badge tabular" id="badge-pool-featured_today">10</span>
+      </button>
+      <button type="button" class="pool-pill-btn" id="pool-btn-featured_yesterday" data-pool="featured_yesterday">
+        <span class="pool-pill-title">昨日精选</span>
+        <span class="pool-pill-badge tabular" id="badge-pool-featured_yesterday">10</span>
+      </button>
+      <button type="button" class="pool-pill-btn" id="pool-btn-featured_day_before" data-pool="featured_day_before">
+        <span class="pool-pill-title">前日精选</span>
+        <span class="pool-pill-badge tabular" id="badge-pool-featured_day_before">10</span>
+      </button>
+    </nav>
+
+    <!-- Four-Regime Sub-Selector (Visible when poolMode === 'regime') -->
+    <nav class="regime-nav" id="regime-sub-nav" aria-label="大盘四象限环境切换">
       <button type="button" class="regime-tab active" id="regime-tab-CRASH" data-regime="CRASH">
         <div class="regime-tab-head">
           <span class="regime-tab-title">1. 大盘大跌 · 逆势真抗跌</span>
           <span class="regime-detected-tag" id="detected-badge-CRASH" style="display:none;">当前识别</span>
         </div>
-        <div class="regime-tab-desc">剥离水电/银行低 Beta 避险假象，锁定高进攻弹性(β+≥0.85)且主动承接的领涨种子</div>
+        <div class="regime-tab-desc">严选强于大盘个股 · 右侧高弹性(β+≥0.85)真抗跌 ∪ 底部爆量突破20日线反转起爆</div>
       </button>
 
       <button type="button" class="regime-tab" id="regime-tab-CHOP" data-regime="CHOP">
@@ -77,7 +102,7 @@
           <span class="regime-tab-title">2. 大盘震荡 · 重心持续上移</span>
           <span class="regime-detected-tag" id="detected-badge-CHOP" style="display:none;">当前识别</span>
         </div>
-        <div class="regime-tab-desc">剥离单日脉冲电风扇股，锁定 10 日重心拟合度 R²≥0.72、低点持续抬升的控盘慢牛</div>
+        <div class="regime-tab-desc">严选强于大盘个股 · 锁定 10 日重心拟合度 R²≥0.72、低点持续抬升的机构控盘慢牛</div>
       </button>
 
       <button type="button" class="regime-tab" id="regime-tab-SURGE" data-regime="SURGE">
@@ -85,7 +110,7 @@
           <span class="regime-tab-title">3. 大盘大涨 · 启动前已抢跑</span>
           <span class="regime-detected-tag" id="detected-badge-SURGE" style="display:none;">当前识别</span>
         </div>
-        <div class="regime-tab-desc">剥离高 Beta 被动普涨跟风与高潮兑现盘，锁定启动前 5 日已具正残差且当日继续领涨先锋</div>
+        <div class="regime-tab-desc">严选强于大盘个股 · 锁定启动前 5 日已具正残差抢跑且当日继续超额领涨的主线先锋</div>
       </button>
 
       <button type="button" class="regime-tab" id="regime-tab-RALLY_DIVERGENCE" data-regime="RALLY_DIVERGENCE">
@@ -93,76 +118,70 @@
           <span class="regime-tab-title">4. 连续大涨 · 分歧后率先新高</span>
           <span class="regime-detected-tag" id="detected-badge-RALLY_DIVERGENCE" style="display:none;">当前识别</span>
         </div>
-        <div class="regime-tab-desc">剥离首阴天量出货与高位炸板股，锁定首次分歧浅回撤缩量且率先反包创新高的二波核心</div>
+        <div class="regime-tab-desc">严选强于大盘个股 · 锁定首次分歧浅回撤缩量且调整后率先反包突破 20 日新高的二波龙头</div>
       </button>
     </nav>
 
-    <section class="summary-strip" aria-label="当前市场状态核心公式与截面指标">
+    <!-- Dynamic Strategy Formula & KPI Summary Strip -->
+    <section class="summary-strip" aria-label="当前选股池策略准则与实盘统计">
       <div class="formula-box">
-        <div class="formula-title" id="active-regime-desc">正在加载筛选准则...</div>
-        <code class="formula-code" id="active-regime-formula">R_i = β·R_m + Sector + ε_i</code>
+        <div class="formula-title" id="active-regime-desc">正在加载选股准则...</div>
+        <code class="formula-code" id="active-regime-formula">R_i &gt; R_m · 100% 剔除 *ST/ST</code>
       </div>
 
-      <div class="kpi-group">
+      <div class="kpi-group" id="summary-kpi-group">
         <div class="kpi-item">
-          <span class="kpi-label">基准全A中位数 (R_m)</span>
-          <span class="kpi-val tabular" id="kpi-mkt-ret">--</span>
+          <span class="kpi-label" id="kpi-1-label">全A基准中位数 (R_m)</span>
+          <span class="kpi-val tabular" id="kpi-1-val">--</span>
         </div>
         <div class="kpi-item">
-          <span class="kpi-label">剥离后入选真 Alpha</span>
-          <span class="kpi-val tabular val-up" id="kpi-leader-count">--</span>
+          <span class="kpi-label" id="kpi-2-label">强于大盘入选股</span>
+          <span class="kpi-val tabular val-up" id="kpi-2-val">--</span>
         </div>
         <div class="kpi-item">
-          <span class="kpi-label">已剔除伪强势陷阱</span>
-          <span class="kpi-val tabular" id="kpi-trap-count">--</span>
+          <span class="kpi-label" id="kpi-3-label">底部放量 / 未补缺口</span>
+          <span class="kpi-val tabular" id="kpi-3-val">--</span>
         </div>
         <div class="kpi-item">
-          <span class="kpi-label">跨端同步自选</span>
-          <span class="kpi-val tabular" id="kpi-watchlist-count">0 只</span>
+          <span class="kpi-label" id="kpi-4-label">盘中Top5 / 今日精选</span>
+          <span class="kpi-val tabular val-up" id="kpi-4-val">--</span>
         </div>
       </div>
     </section>
 
     <main class="workspace-grid">
-      <!-- Left / Primary Panel: Desktop Table + Mobile Cards -->
-      <section class="panel" id="main-list-panel" aria-label="剥离Beta后的候选池与排雷对照表">
+      <!-- Left / Primary Panel: Desktop Institutional Table + Mobile Rich Cards -->
+      <section class="panel" id="main-list-panel" aria-label="强于大盘领涨选股池">
         <div class="panel-header">
-          <h2 class="panel-title" id="table-panel-title">剥离 Beta 后的纯残差 Alpha 领涨候选池</h2>
+          <div>
+            <h2 class="panel-title" id="table-panel-title">严选强于大盘纯残差 Alpha 领涨池</h2>
+            <div class="panel-subtitle" id="table-panel-subtitle">
+              含同花顺所属板块 · RPS(20/60/120) · 最新季营收&amp;扣非净利同比/环比 · 2027E/2028E前瞻PE · 核心抗跌领涨原因
+            </div>
+          </div>
 
           <div style="display: flex; align-items: center; gap: 8px;">
             <button type="button" class="btn mobile-filter-toggle-btn" id="btn-mobile-filter-toggle">
-              筛选条件 ▾
+              筛选与搜索 ▾
             </button>
-
-            <div class="segmented-toggle desktop-only-toggle" role="tablist">
-              <button type="button" class="seg-btn active" id="view-toggle-leaders" data-view="leaders">
-                入选真 Alpha 池
-              </button>
-              <button type="button" class="seg-btn" id="view-toggle-traps" data-view="traps">
-                伪强势排雷对照
-              </button>
-              <button type="button" class="seg-btn" id="view-toggle-watchlist" data-view="watchlist">
-                跨端自选 (<span id="desktop-wl-badge">0</span>)
-              </button>
-            </div>
           </div>
         </div>
 
         <div class="filter-bar" id="leaders-filter-bar">
-          <label class="filter-control" for="filter-min-alpha">
+          <label class="filter-control regime-only-filter" for="filter-min-alpha">
             最低纯残差 ε_i:
-            <input type="range" id="filter-min-alpha" min="-1" max="6" step="0.5" value="0.5" />
+            <input type="range" id="filter-min-alpha" min="0" max="6" step="0.5" value="0.5" />
             <strong class="tabular" id="readout-min-alpha">+0.5%</strong>
           </label>
 
-          <label class="filter-control" for="filter-min-upbeta">
+          <label class="filter-control regime-only-filter" for="filter-min-upbeta">
             最低进攻 β+:
             <input type="range" id="filter-min-upbeta" min="0.5" max="1.4" step="0.05" value="0.80" />
             <strong class="tabular" id="readout-min-upbeta">0.80</strong>
           </label>
 
           <label class="filter-control" for="filter-board">
-            板块:
+            交易板块:
             <select id="filter-board">
               <option value="ALL">全部市场</option>
               <option value="创业板">创业板</option>
@@ -182,11 +201,11 @@
           </label>
 
           <label class="filter-control" for="search-stock-input" style="margin-left: auto;">
-            <input type="search" id="search-stock-input" placeholder="搜索代码或简称..." />
+            <input type="search" id="search-stock-input" placeholder="搜代码/简称/同花顺板块/原因..." />
           </label>
         </div>
 
-        <!-- Desktop 8-Column Workstation Table -->
+        <!-- Desktop Workstation Table -->
         <div class="table-wrap">
           <table class="quant-table" id="quant-main-table">
             <thead id="quant-table-head"></thead>
@@ -198,69 +217,56 @@
         <div class="mobile-cards-list" id="mobile-cards-list"></div>
       </section>
 
-      <!-- Right Column: SML Scatter Canvas & Desktop Attribution Card -->
+      <!-- Right Column: Sticky Stock K-Line, Fundamentals & Core Resilience Attribution Inspector -->
       <aside class="right-stack">
-        <section class="panel" id="scatter-panel-desktop" aria-label="证券市场线 SML 与纯残差 Alpha 截面分布">
+        <section class="panel sticky-inspector" id="inspector-panel-desktop" aria-label="单股K线缺口、季报前瞻PE与抗跌核心原因">
           <div class="panel-header">
-            <h2 class="panel-title">Beta 水位剥离截面图 (SML: E[R] = β·R_m)</h2>
-            <span style="font-size: 11px; color: var(--ink-tertiary);">点击散点查看归因</span>
-          </div>
-          <div class="canvas-box">
-            <canvas id="sml-scatter-canvas"></canvas>
-            <div class="canvas-legend">
-              <span class="legend-item">
-                <span class="legend-swatch" style="background: hsl(4, 74%, 45%);"></span>真 Alpha 领涨股 (虚线上方高 β+)
-              </span>
-              <span class="legend-item">
-                <span class="legend-swatch" style="background: hsl(34, 84%, 42%);"></span>被剔除伪强势陷阱
-              </span>
-              <span class="legend-item">
-                <span class="legend-swatch" style="background: hsl(215, 16%, 74%);"></span>全市场背景股
-              </span>
-            </div>
-          </div>
-        </section>
-
-        <section class="panel" id="inspector-panel-desktop" aria-label="单股收益剥离归因与微观结构体检">
-          <div class="panel-header">
-            <h2 class="panel-title">单股 Beta 剥离归因与持续性体检</h2>
+            <h2 class="panel-title">个股抗跌核心逻辑 · K线缺口 · 业绩前瞻体检</h2>
             <span class="tabular" id="inspector-score-badge" style="font-size: 12px; font-weight: 700; color: var(--navy-accent);"></span>
           </div>
           <div class="inspector-body" id="stock-inspector-body">
-            <div style="color: var(--ink-tertiary); font-size: 13px;">点击左侧任意标的查看多因子收益剥离明细。</div>
+            <div style="color: var(--ink-tertiary); font-size: 13px;">点击左侧任意强股查看同花顺板块、K线缺口、季报同环比与核心领涨逻辑。</div>
           </div>
         </section>
       </aside>
     </main>
 
     <footer class="footer-note">
-      <div id="footer-source-text">数据源：同花顺金融数据 API（前复权 qfq 口径）</div>
-      <div>风险提示：本页面展示多因子剥离 Beta 量化筛选模型与客观统计特征，不构成任何投资建议。</div>
+      <div id="footer-source-text">数据由同花顺金融数据 API 提供（历史日线默认前复权 qfq 口径，财报增速已注明最新报告期）</div>
+      <div>风险提示：本页面展示多因子剥离 Beta 量化选股模型与客观财务/行情统计特征，非投资建议。</div>
     </footer>
   </div>
 
-  <!-- Mobile Browser Fixed Bottom Thumb Navigation -->
-  <nav class="mobile-bottom-nav" id="mobile-bottom-nav" aria-label="手机端底部导航">
-    <button type="button" class="m-nav-btn active" id="m-nav-leaders" data-mnav="leaders">
-      <span>真Alpha池</span>
+  <!-- Mobile Browser Fixed 5-Tab Bottom Thumb Navigation -->
+  <nav class="mobile-bottom-nav" id="mobile-bottom-nav" aria-label="手机端五大选股池导航">
+    <button type="button" class="m-nav-btn active" id="m-nav-regime" data-mpool="regime">
+      <span class="m-nav-label">四象限</span>
+      <span class="m-nav-sub tabular" id="m-badge-regime">强股</span>
     </button>
-    <button type="button" class="m-nav-btn" id="m-nav-traps" data-mnav="traps">
-      <span>伪强势排雷</span>
+    <button type="button" class="m-nav-btn" id="m-nav-intraday" data-mpool="intraday">
+      <span class="m-nav-label">盘中</span>
+      <span class="m-nav-sub tabular" id="m-badge-intraday">Top5</span>
     </button>
-    <button type="button" class="m-nav-btn" id="m-nav-scatter" data-mnav="scatter">
-      <span>SML散点图</span>
+    <button type="button" class="m-nav-btn" id="m-nav-featured_today" data-mpool="featured_today">
+      <span class="m-nav-label">精选</span>
+      <span class="m-nav-sub tabular" id="m-badge-featured_today">10股</span>
     </button>
-    <button type="button" class="m-nav-btn" id="m-nav-watchlist" data-mnav="watchlist">
-      <span>跨端自选 (<span id="mobile-wl-badge">0</span>)</span>
+    <button type="button" class="m-nav-btn" id="m-nav-featured_yesterday" data-mpool="featured_yesterday">
+      <span class="m-nav-label">昨日</span>
+      <span class="m-nav-sub tabular" id="m-badge-featured_yesterday">10股</span>
+    </button>
+    <button type="button" class="m-nav-btn" id="m-nav-featured_day_before" data-mpool="featured_day_before">
+      <span class="m-nav-label">前日</span>
+      <span class="m-nav-sub tabular" id="m-badge-featured_day_before">10股</span>
     </button>
   </nav>
 
   <!-- Mobile Touch Bottom-Sheet Attribution Drawer -->
-  <div class="mobile-sheet-backdrop" id="mobile-sheet-backdrop" role="dialog" aria-modal="true" aria-label="个股Beta剥离归因详情">
+  <div class="mobile-sheet-backdrop" id="mobile-sheet-backdrop" role="dialog" aria-modal="true" aria-label="个股抗跌原因与K线业绩详情">
     <div class="mobile-sheet-card">
       <div class="sheet-handle"></div>
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-        <span style="font-size:12px; font-weight:700; color:var(--navy-accent);" id="mobile-sheet-badge">个股剥离归因</span>
+        <span style="font-size:12px; font-weight:700; color:var(--navy-accent);" id="mobile-sheet-badge">个股核心逻辑与K线体检</span>
         <button type="button" class="btn" id="btn-close-mobile-sheet" style="padding:4px 10px;">收起</button>
       </div>
       <div id="mobile-sheet-body"></div>
@@ -271,11 +277,11 @@
   <div class="modal-backdrop" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-card">
       <div style="display: flex; justify-content: space-between; align-items: center;">
-        <h2 id="modal-title">盘中30分钟 / 盘后自动调度与手机电脑同步状态</h2>
+        <h2 id="modal-title">盘中30分钟动态Top5 / 盘后精选归档调度状态</h2>
         <button type="button" class="btn" id="btn-close-modal" style="padding: 4px 9px;">关闭</button>
       </div>
       <p style="margin: 6px 0 0; font-size: 12px; color: var(--ink-secondary);">
-        交易日盘中（<code>09:30–11:30, 13:00–15:00</code>）每 30 分钟自动更新截面，盘后（<code>15:05 / 15:35 / 17:45</code>）自动同步复权日线与龙虎榜；更新完成后通过实时事件流同步推送至所有打开的手机浏览器与电脑网页。
+        交易日盘中（<code>09:30–11:30, 13:00–15:00</code>）每 30 分钟自动更新行情并动态追加新晋「盘中必买 Top5」；盘后（<code>15:05 / 15:35 / 17:45</code>）自动归档今日/昨日/前日精选 Top10 并推送至手机与电脑网页。
       </p>
 
       <div id="local-auth-box">
@@ -290,16 +296,15 @@
         </div>
       </div>
 
-      <div id="static-sync-box" style="display: none; margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--surface-inset); border: 1px solid var(--border-hairline);">
+      <div id="static-sync-box" style="display: none; margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--bg-subtle); border: 1px solid var(--border-hairline);">
         <div style="font-size: 12.5px; font-weight: 700; color: var(--navy-accent); margin-bottom: 4px;">
           GitHub Pages 公网双端自动同步已启用
         </div>
         <div style="font-size: 12px; color: var(--ink-secondary); line-height: 1.55;">
-          云端 GitHub Actions 交易日盘中（<code>09:34–15:06</code> 每 30 分钟）与盘后（<code>15:36 / 17:42</code>）自动拉取同花顺金融数据并发布新截面；手机浏览器与电脑网页每 30 秒及亮屏瞬间自动对账 <code>version.json</code> 无感同步。
+          云端 GitHub Actions 交易日盘中（<code>09:34–15:06</code> 每 30 分钟）动态更新「盘中必买 Top5」及新增标的，盘后（<code>15:36 / 17:42</code>）自动归档「精选 / 昨日 / 前日」Top10；手机与电脑浏览器每 30 秒及亮屏瞬间自动对账 <code>version.json</code> 无感同步。
         </div>
         <div style="margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
-          <button type="button" class="btn btn-primary" id="btn-copy-wl-link">复制手机↔电脑自选同步链接</button>
-          <a class="btn" id="link-gh-actions" href="https://github.com/katncandix1/a-share-alpha-terminal/actions" target="_blank" rel="noopener noreferrer" style="text-decoration: none;">查看云端 Actions 调度记录 ↗</a>
+          <a class="btn btn-primary" id="link-gh-actions" href="https://github.com/katncandix1/a-share-alpha-terminal/actions" target="_blank" rel="noopener noreferrer" style="text-decoration: none;">查看云端 Actions 调度记录 ↗</a>
         </div>
       </div>
 

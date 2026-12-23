@@ -1,0 +1,203 @@
+{
+  "2026-12-21": {
+    "schema_ver": 2,
+    "target_date": "2026-12-21",
+    "basis_date": "2026-12-18",
+    "picks": [
+      {
+        "thscode": "002570.SZ",
+        "entry_ref_close": 4.91,
+        "basis_ret_pct": 3.37,
+        "basis_score": 96.3
+      },
+      {
+        "thscode": "002432.SZ",
+        "entry_ref_close": 63.5,
+        "basis_ret_pct": 4.96,
+        "basis_score": 88.2
+      },
+      {
+        "thscode": "601928.SH",
+        "entry_ref_close": 10.14,
+        "basis_ret_pct": 2.22,
+        "basis_score": 84.0
+      },
+      {
+        "thscode": "002032.SZ",
+        "entry_ref_close": 58.11,
+        "basis_ret_pct": 3.79,
+        "basis_score": 82.8
+      },
+      {
+        "thscode": "600428.SH",
+        "entry_ref_close": 12.57,
+        "basis_ret_pct": 4.49,
+        "basis_score": 82.3
+      },
+      {
+        "thscode": "603191.SH",
+        "entry_ref_close": 12.19,
+        "basis_ret_pct": 3.22,
+        "basis_score": 77.5
+      },
+      {
+        "thscode": "300759.SZ",
+        "entry_ref_close": 47.49,
+        "basis_ret_pct": 3.69,
+        "basis_score": 77.4
+      },
+      {
+        "thscode": "002145.SZ",
+        "entry_ref_close": 4.11,
+        "basis_ret_pct": 6.48,
+        "basis_score": 76.9
+      },
+      {
+        "thscode": "300686.SZ",
+        "entry_ref_close": 16.06,
+        "basis_ret_pct": 3.88,
+        "basis_score": 76.8
+      },
+      {
+        "thscode": "301120.SZ",
+        "entry_ref_close": 14.07,
+        "basis_ret_pct": 6.51,
+        "basis_score": 75.7
+      }
+    ]
+  },
+  "2026-12-22": {
+    "schema_ver": 2,
+    "target_date": "2026-12-22",
+    "basis_date": "2026-12-21",
+    "picks": [
+      {
+        "thscode": "603298.SH",
+        "entry_ref_close": 25.85,
+        "basis_ret_pct": 5.38,
+        "basis_score": 97.2
+      },
+      {
+        "thscode": "002351.SZ",
+        "entry_ref_close": 12.48,
+        "basis_ret_pct": 3.06,
+        "basis_score": 92.2
+      },
+      {
+        "thscode": "603337.SH",
+        "entry_ref_close": 44.05,
+        "basis_ret_pct": 5.64,
+        "basis_score": 90.4
+      },
+      {
+        "thscode": "002520.SZ",
+        "entry_ref_close": 7.55,
+        "basis_ret_pct": 6.64,
+        "basis_score": 87.8
+      },
+      {
+        "thscode": "601799.SH",
+        "entry_ref_close": 68.38,
+        "basis_ret_pct": 5.12,
+        "basis_score": 87.0
+      },
+      {
+        "thscode": "002315.SZ",
+        "entry_ref_close": 28.31,
+        "basis_ret_pct": 4.08,
+        "basis_score": 84.0
+      },
+      {
+        "thscode": "603160.SH",
+        "entry_ref_close": 58.83,
+        "basis_ret_pct": 3.3,
+        "basis_score": 80.7
+      },
+      {
+        "thscode": "603595.SH",
+        "entry_ref_close": 31.83,
+        "basis_ret_pct": 3.95,
+        "basis_score": 79.9
+      },
+      {
+        "thscode": "603379.SH",
+        "entry_ref_close": 49.63,
+        "basis_ret_pct": 3.65,
+        "basis_score": 79.4
+      },
+      {
+        "thscode": "603596.SH",
+        "entry_ref_close": 20.52,
+        "basis_ret_pct": 4.37,
+        "basis_score": 77.5
+      }
+    ]
+  },
+  "2026-12-23": {
+    "schema_ver": 2,
+    "target_date": "2026-12-23",
+    "basis_date": "2026-12-22",
+    "picks": [
+      {
+        "thscode": "600428.SH",
+        "entry_ref_close": 13.05,
+        "basis_ret_pct": 3.41,
+        "basis_score": 78.6
+      },
+      {
+        "thscode": "600845.SH",
+        "entry_ref_close": 18.12,
+        "basis_ret_pct": 4.02,
+        "basis_score": 76.9
+      },
+      {
+        "thscode": "002517.SZ",
+        "entry_ref_close": 15.79,
+        "basis_ret_pct": 3.88,
+        "basis_score": 70.4
+      },
+      {
+        "thscode": "601800.SH",
+        "entry_ref_close": 6.48,
+        "basis_ret_pct": 1.73,
+        "basis_score": 69.5
+      },
+      {
+        "thscode": "603338.SH",
+        "entry_ref_close": 66.04,
+        "basis_ret_pct": 4.38,
+        "basis_score": 67.0
+      },
+      {
+        "thscode": "001979.SZ",
+        "entry_ref_close": 7.95,
+        "basis_ret_pct": 3.25,
+        "basis_score": 62.7
+      },
+      {
+        "thscode": "000568.SZ",
+        "entry_ref_close": 90.5,
+        "basis_ret_pct": 4.41,
+        "basis_score": 62.2
+      },
+      {
+        "thscode": "600111.SH",
+        "entry_ref_close": 34.98,
+        "basis_ret_pct": 4.89,
+        "basis_score": 56.8
+      },
+      {
+        "thscode": "300866.SZ",
+        "entry_ref_close": 127.7,
+        "basis_ret_pct": 4.76,
+        "basis_score": 55.9
+      },
+      {
+        "thscode": "603444.SH",
+        "entry_ref_close": 334.5,
+        "basis_ret_pct": 2.02,
+        "basis_score": 51.2
+      }
+    ]
+  }
+}

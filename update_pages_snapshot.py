@@ -371,6 +371,7 @@ def main() -> None:
         market_db_path=args.market_db,
         special_db_path=args.special_db,
         overlay_live_snapshot=overlay_live,
+        cache_dir=DATA_DIR / "cache",
     )
     if payload is None:
         raise RuntimeError("Failed to build live alpha payload from DuckDB")
