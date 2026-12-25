@@ -1,7 +1,7 @@
 {
   "ok": true,
-  "snapshot_rev": 1798185793,
-  "updated_at": "2026-12-25 16:03:13 CST",
+  "snapshot_rev": 1798188449,
+  "updated_at": "2026-12-25 16:47:29 CST",
   "trade_date": "2026-12-25",
   "detected_regime": "CRASH",
   "update_kind": "POST_CLOSE_SNAPSHOT"
