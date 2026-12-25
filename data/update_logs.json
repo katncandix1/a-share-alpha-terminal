@@ -1,5 +1,11 @@
 [
   {
+    "time": "12-25 16:03:13",
+    "job_type": "POST_CLOSE_DAILY",
+    "status": "OK",
+    "detail": "交易日 2026-12-25 · 识别环境=CRASH (全A中位数 -3.21%) · marketdb增量复权日结完成 · 涨跌停池(29/15) · 龙虎榜(0) · 热榜(30)"
+  },
+  {
     "time": "12-24 16:32:47",
     "job_type": "POST_CLOSE_DAILY",
     "status": "OK",
