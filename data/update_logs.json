@@ -1,5 +1,11 @@
 [
   {
+    "time": "12-30 16:32:23",
+    "job_type": "POST_CLOSE_DAILY",
+    "status": "OK",
+    "detail": "交易日 2026-12-30 · 识别环境=CHOP (全A中位数 -1.79%) · marketdb增量复权日结完成 · 涨跌停池(49/18) · 龙虎榜(53) · 热榜(30)"
+  },
+  {
     "time": "12-29 17:18:14",
     "job_type": "POST_CLOSE_DAILY",
     "status": "OK",
