@@ -1,5 +1,11 @@
 [
   {
+    "time": "01-01 16:54:14",
+    "job_type": "POST_CLOSE_DAILY",
+    "status": "OK",
+    "detail": "交易日 2027-01-01 · 识别环境=SURGE (全A中位数 +1.61%) · marketdb增量复权日结完成 · 涨跌停池(0/0) · 龙虎榜待披露:FuyaoApiError · 热榜(30)"
+  },
+  {
     "time": "12-31 17:07:03",
     "job_type": "POST_CLOSE_DAILY",
     "status": "OK",
