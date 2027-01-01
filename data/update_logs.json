@@ -1,5 +1,11 @@
 [
   {
+    "time": "01-01 17:30:58",
+    "job_type": "POST_CLOSE_DAILY",
+    "status": "OK",
+    "detail": "交易日 2027-01-01 · 识别环境=SURGE (全A中位数 +1.61%) · marketdb增量复权日结完成 · 涨跌停池(0/0) · 龙虎榜待披露:FuyaoApiError · 热榜(30)"
+  },
+  {
     "time": "01-01 16:54:14",
     "job_type": "POST_CLOSE_DAILY",
     "status": "OK",
@@ -109,12 +115,6 @@
   },
   {
     "time": "12-23 21:40:57",
-    "job_type": "POST_CLOSE_DAILY",
-    "status": "OK",
-    "detail": "交易日 2026-12-23 · 识别环境=CRASH (全A中位数 -2.43%) · 使用本地已同步的 250 日前复权截面种子生成"
-  },
-  {
-    "time": "12-23 21:40:26",
     "job_type": "POST_CLOSE_DAILY",
     "status": "OK",
     "detail": "交易日 2026-12-23 · 识别环境=CRASH (全A中位数 -2.43%) · 使用本地已同步的 250 日前复权截面种子生成"

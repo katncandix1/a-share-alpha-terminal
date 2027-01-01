@@ -1,7 +1,7 @@
 {
   "ok": true,
-  "snapshot_rev": 1798793654,
-  "updated_at": "2027-01-01 16:54:14 CST",
+  "snapshot_rev": 1798795858,
+  "updated_at": "2027-01-01 17:30:58 CST",
   "trade_date": "2027-01-01",
   "detected_regime": "SURGE",
   "update_kind": "POST_CLOSE_SNAPSHOT"
